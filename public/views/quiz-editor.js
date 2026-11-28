@@ -1,5 +1,5 @@
 import { escapeHtml } from "../html.js";
-import { canSeeEveryone } from "../session.js";
+import { canSeeEveryone, homeRoute } from "../session.js";
 import {
     MAX_ATTEMPTS,
     MAX_QUESTIONS,
@@ -124,6 +124,12 @@ function questionCard(question, index, total) {
 export function mount(root, ctx) {
     const { session } = ctx;
     const quizId = ctx.params?.quizId ?? "";
+    // Where Cancel and a successful save go. A coordinator is allowed into this
+    // editor, so "#/teacher" would dump them on a dashboard that is not theirs:
+    // the caller may name its own return path (the review queue does), otherwise
+    // fall back to wherever this account actually belongs.
+    const requestedBack = String(ctx.params?.back ?? "");
+    const backTo = requestedBack.startsWith("/") ? requestedBack : homeRoute();
     // The teacher dashboard passes how many attempts this quiz already has, so
     // reordering can warn instead of silently breaking old reviews.
     const attempts = Number(ctx.params?.attempts ?? 0) || 0;
@@ -192,7 +198,7 @@ export function mount(root, ctx) {
                 <button class="btn btn-ghost" type="button" id="add-question">Add question</button>
                 <button class="btn" type="button" id="save-quiz" disabled>Save quiz</button>
                 <button class="btn btn-ghost" type="button" id="review-action" hidden></button>
-                <a class="btn btn-ghost" href="#/teacher">Cancel</a>
+                <a class="btn btn-ghost" href="#${escapeHtml(backTo)}">Cancel</a>
             </div>
         </section>
     `;
@@ -461,7 +467,7 @@ export function mount(root, ctx) {
             }
 
             await saveQuizQuestions(id, state.questions, state.existingIds);
-            window.location.hash = "#/teacher";
+            window.location.hash = `#${backTo}`;
         } catch (error) {
             console.error("Save quiz failed", error);
             showError(describeDataError(error));

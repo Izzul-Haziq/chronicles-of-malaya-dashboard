@@ -181,7 +181,7 @@ export function mount(root, ctx) {
                         <td class="row-actions">
                             <a class="btn btn-ghost btn-small" href="#/quiz-editor?quizId=${encodeURIComponent(
                                 quiz.id
-                            )}">Open</a>
+                            )}&back=${encodeURIComponent("/coordinator?tab=review")}">Open</a>
                             <button class="btn btn-small" type="button" data-approve="${escapeHtml(quiz.id)}"
                                     data-quiz-label="${escapeHtml(name)}">Approve</button>
                             <button class="btn btn-ghost btn-small btn-danger" type="button"
