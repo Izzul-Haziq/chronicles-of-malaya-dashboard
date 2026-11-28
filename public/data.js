@@ -716,15 +716,82 @@ export function clampAttemptLimit(value) {
     return Math.min(MAX_ATTEMPTS, number);
 }
 
-export async function createQuizDoc(teacherUid, name, visible = true, attemptLimit = 0) {
+/**
+ * Review states. A quiz is invisible to students until a coordinator approves it.
+ * An absent `review` map means "approved", so every quiz written before the flow
+ * existed keeps working without a backfill.
+ */
+export const REVIEW = {
+    DRAFT: "draft",
+    PENDING: "pending",
+    APPROVED: "approved",
+    REJECTED: "rejected"
+};
+
+export function quizReviewStatus(quiz) {
+    const status = quiz?.review?.status;
+    return typeof status === "string" ? status : REVIEW.APPROVED;
+}
+
+export function quizIsApproved(quiz) {
+    return quizReviewStatus(quiz) === REVIEW.APPROVED;
+}
+
+export function quizReviewNote(quiz) {
+    return String(quiz?.review?.note ?? "").trim();
+}
+
+/**
+ * A new quiz is always born a draft and invisible — the rules reject anything
+ * else, so a quiz can never reach a student without passing the coordinator.
+ */
+export async function createQuizDoc(teacherUid, name, attemptLimit = 0) {
     const created = await addDoc(collection(db, "quizzes"), {
         name,
         teacherId: teacherUid,
-        visible: visible !== false,
+        visible: false,
         attemptLimit: clampAttemptLimit(attemptLimit),
+        review: { status: REVIEW.DRAFT },
         updated_at: serverTimestamp()
     });
     return created.id;
+}
+
+/** Teacher actions. The rules allow only draft/rejected -> pending and back. */
+export async function submitQuizForReview(quizId) {
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status: REVIEW.PENDING },
+        updated_at: serverTimestamp()
+    });
+}
+
+export async function withdrawQuizFromReview(quizId) {
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status: REVIEW.DRAFT },
+        updated_at: serverTimestamp()
+    });
+}
+
+/** Coordinator action: the only way a quiz becomes visible to students. */
+export async function setQuizReview(quizId, status, note = "") {
+    const approved = status === REVIEW.APPROVED;
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status, note: String(note ?? "").trim() },
+        // Publishing and approving are the same act: a quiz the coordinator has
+        // not signed off must never be able to appear.
+        visible: approved,
+        updated_at: serverTimestamp()
+    });
+}
+
+/** Quizzes waiting on the coordinator, newest first (sorted here: no index needed). */
+export async function fetchQuizzesByReviewStatus(status) {
+    const snapshot = await getDocs(
+        query(collection(db, "quizzes"), where("review.status", "==", status))
+    );
+    return snapshot.docs
+        .map((entry) => ({ id: entry.id, ...entry.data() }))
+        .sort((a, b) => b.updated_at?.toMillis?.() - a.updated_at?.toMillis?.() || 0);
 }
 
 /**

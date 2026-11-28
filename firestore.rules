@@ -92,6 +92,23 @@ service cloud.firestore {
       return isTeacher() || isCoordinator();
     }
 
+    // ------------------------------------------------------------- quiz review
+    // A quiz is invisible to students until the academic coordinator approves it.
+    // `review` is optional, and an absent map means "approved": every quiz that
+    // already works keeps working, and no backfill write is needed.
+    function reviewStatusOf(data) {
+      return data.get('review', {}).get('status', 'approved');
+    }
+
+    // A teacher may submit (or resubmit after a rejection) and may withdraw a
+    // submission — but never move a quiz into `approved`, which is the
+    // coordinator's signature.
+    function teacherReviewMove(before, after) {
+      return before == after
+          || (after == 'pending' && (before == 'draft' || before == 'rejected'))
+          || (after == 'draft' && (before == 'pending' || before == 'rejected'));
+    }
+
     // Keys a user may never grant themselves on their own document.
     function selfEditsSafeKeysOnly() {
       return !request.resource.data.diff(resource.data).affectedKeys()
@@ -255,16 +272,31 @@ service cloud.firestore {
 
       // `official` marks a quiz every student may play (the chapter quizzes).
       // Only a coordinator may set it, or any teacher could promote their own.
+      //
+      // A new quiz is born a draft and invisible: review is what lets it reach
+      // students, and a create that skipped that state would be an unreviewed
+      // quiz nobody ever looked at.
       allow create: if canAuthorQuiz()
                     && request.resource.data.teacherId == request.auth.uid
-                    && !request.resource.data.keys().hasAny(['official', 'officialOrder']);
+                    && !request.resource.data.keys().hasAny(['official', 'officialOrder'])
+                    && reviewStatusOf(request.resource.data) == 'draft'
+                    && request.resource.data.get('visible', false) == false;
 
-      allow update: if isCoordinator();
+      allow update: if isCoordinator()
+                    && request.resource.data.teacherId == resource.data.teacherId;
+
       allow update: if signedIn()
                     && resource.data.teacherId == request.auth.uid
                     && request.resource.data.teacherId == resource.data.teacherId
                     && !request.resource.data.diff(resource.data)
-                         .affectedKeys().hasAny(['official', 'officialOrder']);
+                         .affectedKeys().hasAny(['official', 'officialOrder'])
+                    && teacherReviewMove(
+                         reviewStatusOf(resource.data),
+                         reviewStatusOf(request.resource.data))
+                    // Visibility follows approval: a teacher may hide an approved
+                    // quiz, but may not publish one the coordinator has not seen.
+                    && (request.resource.data.get('visible', true) == false
+                        || reviewStatusOf(request.resource.data) == 'approved');
 
       allow delete: if isCoordinator();
       allow delete: if signedIn()

@@ -145,6 +145,13 @@ async function seed() {
 
         await setDoc(doc(db, "quizzes", "quiz_own"), { teacherId: TEACHER, name: "Own quiz" });
         await setDoc(doc(db, "quizzes", "quiz_other"), { teacherId: OTHER_TEACHER, name: "Other quiz" });
+        // Review fixtures: a draft owned by TEACHER, invisible until approved.
+        await setDoc(doc(db, "quizzes", "quiz_rev"), {
+            teacherId: TEACHER,
+            name: "Review me",
+            visible: false,
+            review: { status: "draft" }
+        });
         await setDoc(doc(db, "quizzes", "quiz_own", "questions", "q1"), { order: 1, question: "?" });
 
         await setDoc(doc(db, "results", "res_student"), {
@@ -529,7 +536,12 @@ await test("student cannot delete an invite", async () => {
 
 await test("teacher creates a quiz under their own id", async () => {
     await assertSucceeds(
-        setDoc(doc(teacher(), "quizzes", "quiz_new"), { teacherId: TEACHER, name: "New" })
+        setDoc(doc(teacher(), "quizzes", "quiz_new"), {
+            teacherId: TEACHER,
+            name: "New",
+            visible: false,
+            review: { status: "draft" }
+        })
     );
 });
 
@@ -603,9 +615,35 @@ await test("teacher cannot create a quiz that is already official", async () => 
     );
 });
 
-await test("teacher can still create a normal quiz", async () => {
+await test("teacher can create a quiz as an invisible draft", async () => {
     await assertSucceeds(
-        setDoc(doc(teacher(), "quizzes", "quiz_plain"), { teacherId: TEACHER, name: "Plain" })
+        setDoc(doc(teacher(), "quizzes", "quiz_plain"), {
+            teacherId: TEACHER,
+            name: "Plain",
+            visible: false,
+            review: { status: "draft" }
+        })
+    );
+});
+
+await test("teacher cannot create a quiz that skips review", async () => {
+    await assertFails(
+        setDoc(doc(teacher(), "quizzes", "quiz_norev"), {
+            teacherId: TEACHER,
+            name: "No review",
+            visible: true
+        })
+    );
+});
+
+await test("teacher cannot create a visible draft", async () => {
+    await assertFails(
+        setDoc(doc(teacher(), "quizzes", "quiz_visdraft"), {
+            teacherId: TEACHER,
+            name: "Visible draft",
+            visible: true,
+            review: { status: "draft" }
+        })
     );
 });
 
@@ -619,6 +657,70 @@ await test("admin cannot mark a quiz official", async () => {
 
 await test("every signed-in user can read an official quiz", async () => {
     await assertSucceeds(getDoc(doc(as(OUTSIDER), "quizzes", "quiz_own")));
+});
+
+// -------------------------------------------------------------- quiz review ---
+// Draft -> pending -> approved, one way; the coordinator owns the approval and
+// visibility follows it. A legacy quiz with no review map counts as approved.
+
+await test("teacher can submit their draft for review", async () => {
+    await assertSucceeds(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "pending" } })
+    );
+});
+
+await test("teacher cannot approve their own quiz", async () => {
+    await assertFails(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "approved" } })
+    );
+});
+
+await test("teacher cannot publish a quiz that is only pending", async () => {
+    await assertFails(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { visible: true }));
+});
+
+await test("coordinator can approve and publish a submitted quiz", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizzes", "quiz_rev"), {
+            review: { status: "approved" },
+            visible: true
+        })
+    );
+});
+
+await test("a teacher's edit keeps an approved quiz approved", async () => {
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { name: "Renamed after review" }));
+});
+
+await test("a teacher can still hide an approved quiz", async () => {
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { visible: false }));
+});
+
+await test("coordinator can reject a quiz, and the teacher can resubmit it", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizzes", "quiz_rev"), {
+            review: { status: "rejected" },
+            visible: false
+        })
+    );
+    await assertSucceeds(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "pending" } })
+    );
+});
+
+await test("teacher cannot move a pending quiz straight to approved", async () => {
+    await assertFails(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), {
+            review: { status: "approved" },
+            visible: true
+        })
+    );
+});
+
+await test("a legacy quiz with no review map still behaves as approved", async () => {
+    // quiz_own was seeded before this flow existed: no `review`, no `visible`.
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: false }));
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: true }));
 });
 
 // -------------------------------------------------------------------- results ---
