@@ -9,7 +9,6 @@ import { escapeHtml } from "../html.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
 import { downloadText } from "../csv.js";
 import {
-    REVIEW,
     countQuizQuestions,
     deleteQuizWithQuestions,
     deleteResult,
@@ -18,18 +17,15 @@ import {
     fetchAllResults,
     fetchAllUsers,
     fetchQuizReports,
-    fetchQuizzesByReviewStatus,
     reportReasonLabel,
     setQuizOfficial,
     setQuizReportStatus,
-    setQuizReview,
     toMillis
 } from "../data.js";
 import { orphanResults, overviewHtml, quizzesAdminHtml, resultsAdminHtml, resultsCsv } from "./admin.js";
 
 const TABS = [
     { id: "overview", label: "Overview" },
-    { id: "review", label: "Review queue" },
     { id: "reports", label: "Reports" },
     { id: "quizzes", label: "Quizzes" },
     { id: "results", label: "Results" },
@@ -50,7 +46,6 @@ export function mount(root, ctx) {
         users: [],
         quizzes: [],
         results: [],
-        pending: [],
         reports: [],
         questionCounts: new Map(),
         usersById: new Map(),
@@ -97,7 +92,6 @@ export function mount(root, ctx) {
 
     const tabCount = (id) => {
         if (state.loading || state.error) return null;
-        if (id === "review") return state.pending.length;
         if (id === "reports") return state.reports.length;
         if (id === "quizzes") return state.quizzes.length;
         if (id === "results") return state.results.length;
@@ -161,48 +155,6 @@ export function mount(root, ctx) {
         renderPanel();
     };
 
-    /** Quizzes waiting on approval — the coordinator's main job. */
-    const reviewQueueHtml = () => {
-        if (state.pending.length === 0) {
-            return '<p class="empty">Nothing is waiting for review.</p>';
-        }
-
-        const rows = state.pending
-            .map((quiz) => {
-                const name = String(quiz.name ?? "").trim() || "(untitled)";
-                const teacher = String(state.usersById.get(quiz.teacherId)?.Username ?? "unknown");
-                const questions = state.questionCounts.get(quiz.id);
-                return `
-                    <tr>
-                        <td>${escapeHtml(name)}</td>
-                        <td class="muted" data-l="Teacher">${escapeHtml(teacher)}</td>
-                        <td data-l="Questions">${questions ?? "—"}</td>
-                        <td class="muted" data-l="Submitted">${escapeHtml(stampText(quiz.updated_at))}</td>
-                        <td class="row-actions">
-                            <a class="btn btn-ghost btn-small" href="#/quiz-editor?quizId=${encodeURIComponent(
-                                quiz.id
-                            )}&back=${encodeURIComponent("/coordinator?tab=review")}">Open</a>
-                            <button class="btn btn-small" type="button" data-approve="${escapeHtml(quiz.id)}"
-                                    data-quiz-label="${escapeHtml(name)}">Approve</button>
-                            <button class="btn btn-ghost btn-small btn-danger" type="button"
-                                    data-reject="${escapeHtml(quiz.id)}"
-                                    data-quiz-label="${escapeHtml(name)}">Reject</button>
-                        </td>
-                    </tr>
-                `;
-            })
-            .join("");
-
-        return `
-            <div class="table-scroll">
-                <table class="table">
-                    <thead><tr><th>Quiz</th><th>Teacher</th><th>Questions</th><th>Submitted</th><th></th></tr></thead>
-                    <tbody>${rows}</tbody>
-                </table>
-            </div>
-        `;
-    };
-
     /** Student flags waiting on triage. */
     const reportsHtml = () => {
         if (state.reports.length === 0) return '<p class="empty">No open reports.</p>';
@@ -235,6 +187,9 @@ export function mount(root, ctx) {
                         <td class="muted" data-l="Note">${escapeHtml(report.note || "—")}</td>
                         <td class="muted" data-l="When">${escapeHtml(stampText(when))}</td>
                         <td class="row-actions">
+                            <a class="btn btn-ghost btn-small" href="#/quiz-editor?quizId=${encodeURIComponent(
+                                report.quizId
+                            )}&back=${encodeURIComponent("/coordinator?tab=reports")}">View quiz</a>
                             <a class="btn btn-ghost btn-small" href="#/result?resultId=${encodeURIComponent(
                                 report.id
                             )}&from=coordinator">Open attempt</a>
@@ -469,52 +424,6 @@ export function mount(root, ctx) {
                 });
                 return;
 
-            case "review": {
-                paint(`<h1>Review queue</h1>
-                    <p class="muted small">
-                        A quiz stays invisible to students until you approve it. Edits made after
-                        approval stay live — use the Quizzes tab to hide one if it drifts.
-                    </p>
-                    ${reviewQueueHtml()}`);
-
-                panel.querySelectorAll("[data-approve]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const quizId = button.dataset.approve;
-                        const label = button.dataset.quizLabel;
-                        if (
-                            !window.confirm(
-                                `Approve “${label}”?\n\nStudents in its classes can play it immediately.`
-                            )
-                        ) {
-                            return;
-                        }
-                        button.disabled = true;
-                        await runAction("Approval", async () => {
-                            await setQuizReview(quizId, REVIEW.APPROVED);
-                            return `“${label}” is approved.`;
-                        });
-                    });
-                });
-
-                panel.querySelectorAll("[data-reject]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const quizId = button.dataset.reject;
-                        const label = button.dataset.quizLabel;
-                        const note = window.prompt(
-                            `Why is “${label}” rejected?\n\nThe teacher sees this note in the quiz editor.`,
-                            ""
-                        );
-                        if (note === null) return;
-                        button.disabled = true;
-                        await runAction("Rejection", async () => {
-                            await setQuizReview(quizId, REVIEW.REJECTED, note);
-                            return `“${label}” was returned to the teacher.`;
-                        });
-                    });
-                });
-                return;
-            }
-
             case "reports":
                 paint(`<h1>Reports</h1>
                     <p class="muted small">
@@ -570,23 +479,19 @@ export function mount(root, ctx) {
         renderPanel();
 
         try {
-            const [users, quizzes, results, pending, reports] = await Promise.all([
+            const [users, quizzes, results, reports] = await Promise.all([
                 fetchAllUsers(),
                 fetchAllQuizzes(),
                 fetchAllResults(),
-                fetchQuizzesByReviewStatus(REVIEW.PENDING),
                 fetchQuizReports("open")
             ]);
 
-            const questionCounts = await countQuizQuestions(
-                [...quizzes, ...pending].map((quiz) => quiz.id)
-            );
+            const questionCounts = await countQuizQuestions(quizzes.map((quiz) => quiz.id));
 
             Object.assign(state, {
                 users,
                 quizzes,
                 results,
-                pending,
                 reports,
                 questionCounts,
                 usersById: new Map(users.map((user) => [user.id, user])),

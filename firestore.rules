@@ -11,8 +11,8 @@ rules_version = '2';
 // broken profile can never be mistaken for a real role.
 //
 // Division of responsibility:
-//   1. Coordinators own content: approve/reject/flag quizzes, set `official`,
-//      edit or delete any quiz, read and delete any result or progress.
+//   1. Coordinators own content: set `official`, edit or delete any quiz, read
+//      and delete any result or progress, and triage student reports.
 //   2. Admins own accounts only: users, invites, the app-update document. They
 //      have no read or write access to quizzes, questions, results or progress.
 //   3. Teachers keep their own quizzes, their class code and their roster.
@@ -89,23 +89,6 @@ service cloud.firestore {
     // Who may author quizzes. An admin is not classroom staff.
     function canAuthorQuiz() {
       return isTeacher() || isCoordinator();
-    }
-
-    // ------------------------------------------------------------- quiz review
-    // A quiz is invisible to students until the academic coordinator approves it.
-    // `review` is optional, and an absent map means "approved": every quiz that
-    // already works keeps working, and no backfill write is needed.
-    function reviewStatusOf(data) {
-      return data.get('review', {}).get('status', 'approved');
-    }
-
-    // A teacher may submit (or resubmit after a rejection) and may withdraw a
-    // submission — but never move a quiz into `approved`, which is the
-    // coordinator's signature.
-    function teacherReviewMove(before, after) {
-      return before == after
-          || (after == 'pending' && (before == 'draft' || before == 'rejected'))
-          || (after == 'draft' && (before == 'pending' || before == 'rejected'));
     }
 
     // Keys a user may never grant themselves on their own document.
@@ -272,14 +255,11 @@ service cloud.firestore {
       // `official` marks a quiz every student may play (the chapter quizzes).
       // Only a coordinator may set it, or any teacher could promote their own.
       //
-      // A new quiz is born a draft and invisible: review is what lets it reach
-      // students, and a create that skipped that state would be an unreviewed
-      // quiz nobody ever looked at.
+      // Quizzes publish straight away: `visible` (default true) is the only
+      // switch. Oversight is post-hoc through quizReports, not a gate.
       allow create: if canAuthorQuiz()
                     && request.resource.data.teacherId == request.auth.uid
-                    && !request.resource.data.keys().hasAny(['official', 'officialOrder'])
-                    && reviewStatusOf(request.resource.data) == 'draft'
-                    && request.resource.data.get('visible', false) == false;
+                    && !request.resource.data.keys().hasAny(['official', 'officialOrder']);
 
       allow update: if isCoordinator()
                     && request.resource.data.teacherId == resource.data.teacherId;
@@ -288,14 +268,7 @@ service cloud.firestore {
                     && resource.data.teacherId == request.auth.uid
                     && request.resource.data.teacherId == resource.data.teacherId
                     && !request.resource.data.diff(resource.data)
-                         .affectedKeys().hasAny(['official', 'officialOrder'])
-                    && teacherReviewMove(
-                         reviewStatusOf(resource.data),
-                         reviewStatusOf(request.resource.data))
-                    // Visibility follows approval: a teacher may hide an approved
-                    // quiz, but may not publish one the coordinator has not seen.
-                    && (request.resource.data.get('visible', true) == false
-                        || reviewStatusOf(request.resource.data) == 'approved');
+                         .affectedKeys().hasAny(['official', 'officialOrder']);
 
       allow delete: if isCoordinator();
       allow delete: if signedIn()

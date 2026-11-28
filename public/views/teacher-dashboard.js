@@ -14,7 +14,6 @@ import {
     formatDateTime,
     quizAttemptLimit,
     quizIsVisible,
-    quizReviewStatus,
     removeStudentFromClass,
     toMillis
 } from "../data.js";
@@ -25,16 +24,10 @@ function quizName(quiz) {
 }
 
 /**
- * Where the quiz stands with the coordinator. A draft or pending quiz is hidden
- * from students, so the teacher needs to see that here rather than wonder why
- * nobody played it.
+ * Hidden quizzes stay visible to the teacher, but students no longer see them.
  */
-function reviewTag(quiz) {
-    const status = quizReviewStatus(quiz);
-    if (status === "approved") return quizIsVisible(quiz) ? "" : ' <span class="tag tag-warn">Hidden</span>';
-    if (status === "pending") return ' <span class="tag tag-warn">Awaiting review</span>';
-    if (status === "rejected") return ' <span class="tag tag-warn">Rejected</span>';
-    return ' <span class="tag tag-warn">Draft</span>';
+function hiddenTag(quiz) {
+    return quizIsVisible(quiz) ? "" : ' <span class="tag tag-warn">Hidden</span>';
 }
 
 /** Distinguishes a quiz with a blank name from one whose document is gone. */
@@ -111,7 +104,7 @@ export function quizzesTableHtml({ quizzes, questionCounts, attemptsByQuiz }) {
             }`;
             return `
                 <tr>
-                    <td>${escapeHtml(quizName(quiz))}${reviewTag(quiz)}</td>
+                    <td>${escapeHtml(quizName(quiz))}${hiddenTag(quiz)}</td>
                     <td data-l="Questions">${questions === null || questions === undefined ? "—" : questions}</td>
                     <td data-l="Attempts">${attemptsCell}</td>
                     <td class="muted" data-l="Updated">${escapeHtml(formatDateTime(quiz.updated_at))}</td>

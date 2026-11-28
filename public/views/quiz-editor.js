@@ -1,21 +1,16 @@
-import { escapeHtml, toggleHidden } from "../html.js";
+import { escapeHtml } from "../html.js";
 import { canSeeEveryone, homeRoute } from "../session.js";
 import {
     MAX_ATTEMPTS,
     MAX_QUESTIONS,
-    REVIEW,
     clampAttemptLimit,
     createQuizDoc,
     describeDataError,
     fetchQuizDoc,
     fetchQuizQuestions,
     quizAttemptLimit,
-    quizReviewNote,
-    quizReviewStatus,
     saveQuizQuestions,
-    submitQuizForReview,
-    updateQuizDoc,
-    withdrawQuizFromReview
+    updateQuizDoc
 } from "../data.js";
 
 const DEFAULT_OPTIONS = 2;
@@ -124,10 +119,10 @@ function questionCard(question, index, total) {
 export function mount(root, ctx) {
     const { session } = ctx;
     const quizId = ctx.params?.quizId ?? "";
-    // Where Cancel and a successful save go. A coordinator is allowed into this
-    // editor, so "#/teacher" would dump them on a dashboard that is not theirs:
-    // the caller may name its own return path (the review queue does), otherwise
-    // fall back to wherever this account actually belongs.
+    // Where Cancel and a successful save go. A coordinator may open this editor
+    // to inspect a quiz, so "#/teacher" would dump them on a dashboard that is not
+    // theirs: the caller may name its own return path, otherwise fall back to
+    // wherever this account actually belongs.
     const requestedBack = String(ctx.params?.back ?? "");
     const backTo = requestedBack.startsWith("/") ? requestedBack : homeRoute();
     // The teacher dashboard passes how many attempts this quiz already has, so
@@ -137,10 +132,8 @@ export function mount(root, ctx) {
         name: "",
         questions: [blankQuestion()],
         existingIds: [],
-        visible: false,
+        visible: true,
         attemptLimit: 0,
-        reviewStatus: REVIEW.DRAFT,
-        reviewNote: "",
         loading: Boolean(quizId)
     };
 
@@ -160,7 +153,6 @@ export function mount(root, ctx) {
         <section class="card">
             <h1>${quizId ? "Edit quiz" : "New quiz"}</h1>
             <p class="muted" id="editor-status">${quizId ? "Loading quiz…" : "Give the quiz a name, then add your questions."}</p>
-            <div id="review-panel"></div>
 
             <div class="form">
                 <div class="field">
@@ -170,12 +162,12 @@ export function mount(root, ctx) {
 
                 <div class="field">
                     <label class="check-row">
-                        <input id="quiz-visible" type="checkbox" />
+                        <input id="quiz-visible" type="checkbox" checked />
                         <span>Visible to students</span>
                     </label>
                     <p class="muted small">
-                        Only an approved quiz can be shown. Unticking hides an approved quiz again; the
-                        game reads the same <code class="mono">visible</code> field.
+                        Unticked quizzes are hidden from the student dashboard. The game reads the same
+                        <code class="mono">visible</code> field.
                     </p>
                 </div>
 
@@ -197,7 +189,6 @@ export function mount(root, ctx) {
             <div class="form-actions">
                 <button class="btn btn-ghost" type="button" id="add-question">Add question</button>
                 <button class="btn" type="button" id="save-quiz" disabled>Save quiz</button>
-                <button class="btn btn-ghost hidden" type="button" id="review-action"></button>
                 <a class="btn btn-ghost" href="#${escapeHtml(backTo)}">Cancel</a>
             </div>
         </section>
@@ -211,80 +202,12 @@ export function mount(root, ctx) {
     const errorBox = root.querySelector(".alert.error");
     const saveButton = root.querySelector("#save-quiz");
     const addButton = root.querySelector("#add-question");
-    const reviewPanel = root.querySelector("#review-panel");
-    const reviewButton = root.querySelector("#review-action");
 
     const showError = (message) => {
         errorBox.textContent = message;
         errorBox.classList.remove("hidden");
     };
 
-    /**
-     * The review state is the only thing that decides whether a student can see
-     * this quiz, so the editor says it plainly and disables the visibility box
-     * until the coordinator has approved it (the rules refuse it anyway).
-     */
-    const renderReview = () => {
-        if (!quizId) {
-            reviewPanel.innerHTML =
-                '<p class="muted small">New quizzes are saved as a draft and stay invisible until the academic coordinator approves them. Save this one first, then submit it for review.</p>';
-            // Nothing to submit yet, and a new quiz is never visible: the box is
-            // disabled and clear rather than ticked-but-frozen.
-            toggleHidden(reviewButton, true);
-            visibleInput.checked = false;
-            visibleInput.disabled = true;
-            return;
-        }
-
-        const status = state.reviewStatus;
-        const note = state.reviewNote ? ` — “${state.reviewNote}”` : "";
-        const text =
-            {
-                draft: "Draft: not visible to students.",
-                pending: "Submitted: waiting for the academic coordinator.",
-                approved: "Approved: students can play this quiz.",
-                rejected: `Rejected: fix the quiz and resubmit${note}`
-            }[status] ?? `Status: ${status}`;
-
-        reviewPanel.innerHTML = `<p class="alert ${
-            status === REVIEW.REJECTED ? "error" : "ok"
-        }" role="status">${escapeHtml(text)}</p>`;
-
-        if (status === REVIEW.DRAFT || status === REVIEW.REJECTED) {
-            toggleHidden(reviewButton, false);
-            reviewButton.dataset.reviewAction = "submit";
-            reviewButton.textContent = "Submit for review";
-        } else if (status === REVIEW.PENDING) {
-            toggleHidden(reviewButton, false);
-            reviewButton.dataset.reviewAction = "withdraw";
-            reviewButton.textContent = "Withdraw submission";
-        } else {
-            toggleHidden(reviewButton, true);
-        }
-
-        visibleInput.disabled = status !== REVIEW.APPROVED;
-    };
-
-    reviewButton.addEventListener("click", async () => {
-        const action = reviewButton.dataset.reviewAction;
-        reviewButton.disabled = true;
-        errorBox.classList.add("hidden");
-        try {
-            if (action === "submit") await submitQuizForReview(quizId);
-            else await withdrawQuizFromReview(quizId);
-
-            const quiz = await fetchQuizDoc(quizId);
-            state.reviewStatus = quizReviewStatus(quiz);
-            state.reviewNote = quizReviewNote(quiz);
-            visibleInput.checked = quiz?.visible === true;
-            renderReview();
-        } catch (error) {
-            console.error("Review action failed", error);
-            showError(describeDataError(error));
-        } finally {
-            reviewButton.disabled = false;
-        }
-    });
 
     // The native `max` attribute only marks the field invalid — it never stops a
     // typed value — so pull the number back into range as soon as the field is
@@ -464,16 +387,21 @@ export function mount(root, ctx) {
             if (id) {
                 await updateQuizDoc(id, state.name.trim(), state.visible, state.attemptLimit);
             } else {
-                // Created as a draft: the visibility box is disabled until the
-                // academic coordinator approves it.
-                id = await createQuizDoc(session.user.uid, state.name.trim(), state.attemptLimit);
+                // Published straight away unless the teacher unticked the box.
+                id = await createQuizDoc(
+                    session.user.uid,
+                    state.name.trim(),
+                    state.visible,
+                    state.attemptLimit
+                );
             }
 
             await saveQuizQuestions(id, state.questions, state.existingIds);
 
             if (!quizId) {
-                // A brand-new quiz goes straight back into its own editor: the
-                // next step is "Submit for review", and that button lives here.
+                // A brand-new quiz goes straight back into its own editor, where
+                // the visibility switch and the questions are, rather than to a
+                // dashboard the teacher would have to navigate back from.
                 window.location.hash = `#/quiz-editor?quizId=${encodeURIComponent(
                     id
                 )}&back=${encodeURIComponent(backTo)}`;
@@ -490,7 +418,6 @@ export function mount(root, ctx) {
 
     if (!quizId) {
         saveButton.disabled = false;
-        renderReview();
         renderQuestions();
         nameInput.focus();
         return;
@@ -512,8 +439,6 @@ export function mount(root, ctx) {
             state.name = quiz.name ?? "";
             state.visible = quiz.visible !== false;
             state.attemptLimit = quizAttemptLimit(quiz);
-            state.reviewStatus = quizReviewStatus(quiz);
-            state.reviewNote = quizReviewNote(quiz);
             state.questions = questions.length ? questions.map(fromDoc) : [blankQuestion()];
             state.existingIds = questions.map((question) => question.id);
 
@@ -530,7 +455,6 @@ export function mount(root, ctx) {
                 status.textContent = `${questions.length} question(s). Changes replace the quiz contents when you save.${hiddenNote}${attemptNote}`;
             }
 
-            renderReview();
             renderQuestions();
             saveButton.disabled = false;
         } catch (error) {
