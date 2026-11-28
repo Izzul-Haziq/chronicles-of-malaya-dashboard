@@ -451,6 +451,63 @@ export async function deleteUserProfile(uid) {
 }
 
 // ---------------------------------------------------------------------------
+// Quiz reports
+// ---------------------------------------------------------------------------
+
+/** What a student may flag. Kept in one place so the coordinator's queue agrees. */
+export const REPORT_REASONS = [
+    { value: "wrong_subject", label: "This is not a history (Sejarah) quiz" },
+    { value: "wrong_answer", label: "An answer is marked wrong" },
+    { value: "typo", label: "A typo or an unclear question" },
+    { value: "other", label: "Something else" }
+];
+
+export function reportReasonLabel(value) {
+    return REPORT_REASONS.find((reason) => reason.value === value)?.label ?? value;
+}
+
+/**
+ * Flags one attempt. The document id IS the result id, so a student cannot flood
+ * the queue with duplicates (a second write is an update, and only a coordinator
+ * may update) and the report always points at the answers that were submitted.
+ */
+export async function reportQuiz(result, { reason, note = "" } = {}) {
+    const snapshot = await getDoc(doc(db, "results", result.id));
+    if (!snapshot.exists()) throw new Error("result-not-found");
+    const data = snapshot.data();
+
+    const quiz = await fetchQuizDoc(data.quizId).catch(() => null);
+
+    await setDoc(doc(db, "quizReports", result.id), {
+        quizId: data.quizId,
+        teacherId: data.teacherId ?? "",
+        studentId: data.studentId,
+        quizNameSnapshot: String(quiz?.name ?? "").trim(),
+        reason,
+        note: String(note ?? "").trim().slice(0, 300),
+        createdAt: serverTimestamp(),
+        status: "open"
+    });
+}
+
+/** Coordinator triage: `open` -> `dismissed` or `actioned`. */
+export async function setQuizReportStatus(reportId, status) {
+    await updateDoc(doc(db, "quizReports", reportId), {
+        status,
+        handledAt: serverTimestamp()
+    });
+}
+
+export async function fetchQuizReports(status = "open") {
+    const snapshot = await getDocs(
+        query(collection(db, "quizReports"), where("status", "==", status))
+    );
+    return snapshot.docs
+        .map((entry) => ({ id: entry.id, ...entry.data() }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+}
+
+// ---------------------------------------------------------------------------
 // Self-service profile repair (used by the pending screen)
 // ---------------------------------------------------------------------------
 
@@ -720,8 +777,7 @@ export function clampAttemptLimit(value) {
  * Review states. A quiz is invisible to students until a coordinator approves it.
  * An absent `review` map means "approved", so every quiz written before the flow
  * existed keeps working without a backfill.
- */
-export const REVIEW = {
+ */export const REVIEW = {
     DRAFT: "draft",
     PENDING: "pending",
     APPROVED: "approved",
