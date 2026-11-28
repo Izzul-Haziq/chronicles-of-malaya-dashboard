@@ -1,19 +1,14 @@
 import { escapeHtml } from "../html.js";
 import { homeRoute } from "../session.js";
-import { csvDocument, csvField, downloadText } from "../csv.js";
+import { csvDocument, csvField } from "../csv.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
 import { attachUsernameFeedback, cleanUsername, usernameProblem } from "../validate.js";
 import {
     copyText,
-    countQuizQuestions,
     createInvite,
     deleteInvite,
-    deleteQuizWithQuestions,
-    deleteResult,
     deleteUserProfile,
     describeDataError,
-    fetchAllQuizzes,
-    fetchAllResults,
     fetchAllUsers,
     fetchAppVersion,
     fetchDeployedVersionFile,
@@ -26,13 +21,12 @@ import {
     quizIsVisible,
     resetInvite,
     saveAppVersion,
-    setQuizOfficial,
     toMillis,
     updateUserProfile,
     validVersion
 } from "../data.js";
 
-const ROLE_LABEL = { 0: "Student", 1: "Teacher", 2: "Pending" };
+const ROLE_LABEL = { 0: "Student", 1: "Teacher", 2: "Coordinator", 3: "Admin" };
 
 const EXPIRY_OPTIONS = [
     { hours: 1, label: "1 hour" },
@@ -52,8 +46,6 @@ const TABS = [
     { id: "users", label: "Users" },
     { id: "pending", label: "Needs attention" },
     { id: "invites", label: "Invites" },
-    { id: "quizzes", label: "Quizzes" },
-    { id: "results", label: "Results" },
     { id: "version", label: "App update" }
 ];
 
@@ -66,7 +58,8 @@ export function roleInfo(profile) {
     const role = typeof profile.Role === "number" ? profile.Role : null;
     if (role === 0) return { label: ROLE_LABEL[0], cls: "tag-new" };
     if (role === 1) return { label: ROLE_LABEL[1], cls: "tag-taken" };
-    if (role === 2) return { label: ROLE_LABEL[2], cls: "tag-warn" };
+    if (role === 2) return { label: ROLE_LABEL[2], cls: "tag-taken" };
+    if (role === 3) return { label: ROLE_LABEL[3], cls: "tag-taken" };
     return { label: "No role", cls: "tag-warn" };
 }
 
@@ -80,13 +73,15 @@ export function looksLikeAuthUid(id) {
     return /^[A-Za-z0-9]+$/.test(value) && value.length >= 24;
 }
 
-/** Accounts an admin should look at: no role, pending, or missing identity fields. */
+/** Accounts an admin should look at: no usable role, or missing identity fields. */
 export function needsRepair(profile) {
     if (!profile) return { bad: true, reasons: ["No profile document"] };
     const reasons = [];
     const role = typeof profile.Role === "number" ? profile.Role : null;
     if (role === null) reasons.push("Role missing");
-    else if (role !== 0 && role !== 1) reasons.push(`Role is ${role} (pending/abnormal)`);
+    else if (role !== 0 && role !== 1 && role !== 2 && role !== 3) {
+        reasons.push(`Role is ${role} (not a known account type)`);
+    }
     if (!String(profile.Username ?? "").trim()) reasons.push("Username is empty");
     if (!String(profile.Email ?? "").trim()) reasons.push("Email is empty");
     if (profile.id && !looksLikeAuthUid(profile.id)) {
@@ -144,7 +139,7 @@ function stampText(value) {
 export function overviewHtml({ users, quizzes, results, invites, questionCounts, usersById }) {
     const students = users.filter((u) => u.Role === 0);
     const teachers = users.filter((u) => u.Role === 1);
-    const admins = users.filter((u) => u.Admin === true);
+    const admins = users.filter((u) => u.Role === 3 || u.Admin === true);
     const flagged = users.filter((u) => needsRepair(u).bad);
 
     const percents = results
@@ -228,15 +223,72 @@ export function overviewHtml({ users, quizzes, results, invites, questionCounts,
     `;
 }
 
+/**
+ * Account-only overview.
+ *
+ * Admin is scoped to accounts, invites and the app-update document, so this
+ * deliberately reports nothing about quizzes or results — those need reads the
+ * rules no longer grant, and the academic coordinator owns them.
+ */
+export function accountsOverviewHtml({ users, invites }) {
+    const flagged = users.filter((u) => needsRepair(u).bad);
+    const phantomProfiles = users.filter((u) => u.id && !looksLikeAuthUid(u.id)).length;
+    const byRole = (value) => users.filter((u) => u.Role === value).length;
+
+    const stats = [
+        ["Users", users.length],
+        ["Students", byRole(0)],
+        ["Teachers", byRole(1)],
+        ["Coordinators", byRole(2)],
+        ["Admins", byRole(3)],
+        ["Needs attention", flagged.length],
+        ["Active invites", invites.filter((i) => inviteStatus(i) === "active").length]
+    ];
+
+    const issues = [];
+    if (flagged.length) issues.push(`${flagged.length} account(s) need a role or username fix.`);
+    if (phantomProfiles) {
+        issues.push(
+            `${phantomProfiles} profile document(s) have an ID that is not an account UID — no login can use them.`
+        );
+    }
+
+    return `
+        <div class="stat-grid">
+            ${stats
+                .map(
+                    ([label, value]) => `
+                    <div class="stat">
+                        <span class="stat-value">${escapeHtml(String(value))}</span>
+                        <span class="stat-label">${escapeHtml(label)}</span>
+                    </div>`
+                )
+                .join("")}
+        </div>
+        <h3 class="section-title">Account health</h3>
+        ${
+            issues.length
+                ? `<ul class="issues">${issues.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>`
+                : '<p class="empty">Nothing looks wrong.</p>'
+        }
+        <p class="muted small">
+            Quizzes, results and student progress belong to the academic coordinator.
+        </p>
+    `;
+}
+
 const ROLE_OPTIONS = [
     { value: 0, label: "Student" },
     { value: 1, label: "Teacher" },
-    { value: 2, label: "Pending" }
+    { value: 2, label: "Coordinator" },
+    { value: 3, label: "Admin" }
 ];
 
 /** Inline editor row, rendered under the edited account. */
 export function userEditorHtml(user) {
-    const role = typeof user.Role === "number" ? user.Role : 2;
+    // No usable Role (missing, or a value outside 0-3) selects nothing, so the
+    // admin sees at a glance that this account needs a decision.
+    const role = typeof user.Role === "number" ? user.Role : -1;
     const phantom = user.id && !looksLikeAuthUid(user.id);
 
     return `
@@ -259,6 +311,7 @@ export function userEditorHtml(user) {
                         <div class="field">
                             <label>Role</label>
                             <select name="role">
+                                ${role < 0 ? '<option value="" selected disabled>Needs a role</option>' : ""}
                                 ${ROLE_OPTIONS.map(
                                     (option) =>
                                         `<option value="${option.value}"${
@@ -267,17 +320,7 @@ export function userEditorHtml(user) {
                                 ).join("")}
                             </select>
                         </div>
-                        <div class="field">
-                            <label>Admin</label>
-                            <label class="checkbox-row">
-                                <input name="admin" type="checkbox"${user.Admin === true ? " checked" : ""} />
-                                Can manage users, quizzes and results
-                            </label>
-                        </div>
                     </div>
-                    <p class="muted small" data-admin-role-hint hidden>
-                        Admins are saved with the Teacher role — only Role 1 may publish a class code.
-                    </p>
                     <p class="muted small">Firestore profile only — the account's login email and password cannot be changed here.</p>
                     <div class="form-actions">
                         <button class="btn btn-small" type="submit">Save changes</button>
@@ -291,7 +334,7 @@ export function userEditorHtml(user) {
     `;
 }
 
-export function usersTableHtml({ users, attemptsByStudent, query = "", editingUid = null }) {
+export function usersTableHtml({ users, query = "", editingUid = null }) {
     const needle = query.trim().toLowerCase();
     const filtered = users.filter((user) => {
         if (!needle) return true;
@@ -315,7 +358,6 @@ export function usersTableHtml({ users, attemptsByStudent, query = "", editingUi
         )
         .map((user) => {
             const role = roleInfo(user);
-            const attempts = attemptsByStudent.get(user.id) ?? { count: 0, last: 0 };
             const classes = Array.isArray(user.TeacherID) ? user.TeacherID.length : 0;
             const name = String(user.Username ?? "").trim() || "(no username)";
             const editing = editingUid === user.id;
@@ -325,11 +367,9 @@ export function usersTableHtml({ users, attemptsByStudent, query = "", editingUi
                     <td>${escapeHtml(name)}</td>
                     <td class="muted" data-l="Email">${escapeHtml(user.Email ?? "—")}</td>
                     <td data-l="Role"><span class="tag ${role.cls}">${role.label}</span>${
-                        user.Admin === true ? ' <span class="tag tag-taken">Admin</span>' : ""
-                    }${user.id && !looksLikeAuthUid(user.id) ? ' <span class="tag tag-warn">not an account ID</span>' : ""}</td>
+                        user.id && !looksLikeAuthUid(user.id) ? ' <span class="tag tag-warn">not an account ID</span>' : ""
+                    }</td>
                     <td data-l="Classes">${classes}</td>
-                    <td data-l="Attempts">${attempts.count}</td>
-                    <td class="muted" data-l="Last attempt">${attempts.last ? escapeHtml(stampText({ toMillis: () => attempts.last })) : "—"}</td>
                     <td class="row-actions">
                         <button class="btn btn-ghost btn-small" type="button" data-edit-uid="${escapeHtml(user.id)}">
                             ${editing ? "Editing…" : "Edit"}
@@ -345,7 +385,7 @@ export function usersTableHtml({ users, attemptsByStudent, query = "", editingUi
         <div class="table-scroll">
             <table class="table">
                 <thead>
-                    <tr><th>Username</th><th>Email</th><th>Role</th><th>Classes</th><th>Attempts</th><th>Last attempt</th><th></th></tr>
+                    <tr><th>Username</th><th>Email</th><th>Role</th><th>Classes</th><th></th></tr>
                 </thead>
                 <tbody>${rows}</tbody>
             </table>
@@ -354,16 +394,11 @@ export function usersTableHtml({ users, attemptsByStudent, query = "", editingUi
     `;
 }
 
-export function pendingTableHtml({ users, results, editingUid = null }) {
+export function pendingTableHtml({ users, editingUid = null }) {
     const flagged = users.map((user) => ({ user, ...needsRepair(user) })).filter((entry) => entry.bad);
 
     if (flagged.length === 0) {
         return '<p class="empty">Every account has a role and a username.</p>';
-    }
-
-    const attemptsByStudent = new Map();
-    for (const result of results) {
-        attemptsByStudent.set(result.studentId, (attemptsByStudent.get(result.studentId) ?? 0) + 1);
     }
 
     const rows = flagged
@@ -377,7 +412,6 @@ export function pendingTableHtml({ users, results, editingUid = null }) {
                 <td>${escapeHtml(name)}</td>
                 <td class="muted" data-l="Email">${escapeHtml(user.Email ?? "—")}</td>
                 <td data-l="What's wrong">${reasons.map((r) => `<span class="tag tag-warn">${escapeHtml(r)}</span>`).join(" ")}</td>
-                <td data-l="Attempts">${attemptsByStudent.get(user.id) ?? 0}</td>
                 <td class="row-actions">
                     <button class="btn btn-ghost btn-small" type="button" data-edit-uid="${escapeHtml(user.id)}">
                         ${editing ? "Editing…" : "Fix"}
@@ -463,7 +497,7 @@ export function quizzesAdminHtml({ quizzes, questionCounts, attemptsByQuiz, user
     `;
 }
 
-export function resultsAdminHtml({ results, quizzes, usersById, quizFilter = "" }) {
+export function resultsAdminHtml({ results, quizzes, usersById, quizFilter = "", from = "admin" }) {
     if (results.length === 0) {
         return '<p class="empty">No attempts recorded yet.</p>';
     }
@@ -497,7 +531,7 @@ export function resultsAdminHtml({ results, quizzes, usersById, quizFilter = "" 
                     <td class="row-actions">
                         <a class="btn btn-ghost btn-small" href="#/result?resultId=${encodeURIComponent(
                             result.id
-                        )}&from=admin">Review</a>
+                        )}&from=${encodeURIComponent(from)}">Review</a>
                         <button class="btn btn-ghost btn-small btn-danger" type="button"
                                 data-delete-result="${escapeHtml(result.id)}">Delete</button>
                     </td>
@@ -621,15 +655,11 @@ export function mount(root, ctx) {
     const { session } = ctx;
 
     const state = {
-        tab: restoreTab("admin", "overview", ctx.params?.tab || (ctx.params?.quiz ? "results" : "")),
+        tab: restoreTab("admin", "overview", ctx.params?.tab || ""),
         users: [],
-        quizzes: [],
-        results: [],
         invites: [],
-        questionCounts: new Map(),
         usersById: new Map(),
         userQuery: "",
-        quizFilter: ctx.params?.quiz ?? "",
         editingUid: null,
         version: null,
         versionFile: null,
@@ -655,27 +685,7 @@ export function mount(root, ctx) {
     const panel = root.querySelector("#admin-panel");
 
     // Normalise the URL to the tab actually shown, so refreshing later keeps it.
-    syncPageUrl("/admin", {
-        tab: state.tab,
-        quiz: state.tab === "results" ? state.quizFilter : ""
-    });
-
-    const attemptsByStudent = () => {
-        const map = new Map();
-        for (const result of state.results) {
-            const entry = map.get(result.studentId) ?? { count: 0, last: 0 };
-            entry.count += 1;
-            entry.last = Math.max(entry.last, toMillis(result.submitted_at));
-            map.set(result.studentId, entry);
-        }
-        return map;
-    };
-
-    const attemptsByQuiz = () => {
-        const map = new Map();
-        for (const result of state.results) map.set(result.quizId, (map.get(result.quizId) ?? 0) + 1);
-        return map;
-    };
+    syncPageUrl("/admin", { tab: state.tab });
 
     /** Tab counters, so the sidebar says how much is behind each section. */
     const tabCount = (id) => {
@@ -683,8 +693,6 @@ export function mount(root, ctx) {
         if (id === "users") return state.users.length;
         if (id === "pending") return state.users.filter((user) => needsRepair(user).bad).length;
         if (id === "invites") return state.invites.filter((invite) => inviteStatus(invite) === "active").length;
-        if (id === "quizzes") return state.quizzes.length;
-        if (id === "results") return state.results.length;
         return null;
     };
 
@@ -943,28 +951,19 @@ export function mount(root, ctx) {
         host.querySelectorAll("[data-edit-form]").forEach((form) => {
             attachUsernameFeedback(form.username);
 
-            // Ticking Admin forces Teacher on save; mirror that in the form so the
-            // visible selection can never disagree with what is written.
-            const roleHint = form.querySelector("[data-admin-role-hint]");
-            const syncAdminRole = () => {
-                form.role.disabled = form.admin.checked;
-                if (form.admin.checked) form.role.value = "1";
-                if (roleHint) roleHint.hidden = !form.admin.checked;
-            };
-            form.admin.addEventListener("change", syncAdminRole);
-            syncAdminRole();
-
             form.addEventListener("submit", async (event) => {
                 event.preventDefault();
                 const uid = form.dataset.editForm;
                 const user = state.usersById.get(uid);
                 const username = cleanUsername(form.username.value);
                 const originalName = String(user?.Username ?? "").trim();
-                const admin = form.admin.checked;
-                // Admin is a flag, not a role, and the rules only let Role 1
-                // publish a class code — so an admin on Role 0 would hit a
-                // permission error the first time they pressed "Generate code".
-                const role = admin ? 1 : Number(form.role.value);
+                const role = Number(form.role.value);
+
+                if (![0, 1, 2, 3].includes(role)) {
+                    setActionError("Pick an account type before saving.");
+                    renderPanel();
+                    return;
+                }
 
                 // Only enforce the charset when the name actually changes, so a
                 // legacy name (dots, hyphens) can still be repaired without
@@ -982,20 +981,23 @@ export function mount(root, ctx) {
                     return;
                 }
 
-                const wasAdmin = user?.Admin === true;
-                if (uid === session.user.uid && wasAdmin && !admin) {
+                // Rules cannot count documents, so "keep at least one admin" can
+                // only be enforced here. Without it the last admin could demote
+                // themselves and lock everyone out of the account pages.
+                const wasAdmin = user?.Role === 3 || user?.Admin === true;
+                const adminCount = state.users.filter((u) => u.Role === 3 || u.Admin === true).length;
+                if (wasAdmin && role !== 3 && adminCount <= 1) {
+                    setActionError(
+                        "This is the only admin account. Promote someone else to Admin before changing this one."
+                    );
+                    renderPanel();
+                    return;
+                }
+                if (uid === session.user.uid && wasAdmin && role !== 3) {
                     if (!window.confirm("Remove your own admin access? You will lose this page immediately.")) return;
                 }
-                if (!wasAdmin && admin) {
-                    const extra =
-                        Number(user?.Role) === 1
-                            ? ""
-                            : `\n\nTheir role will also be set to Teacher — an admin on any other role cannot publish a class code.`;
-                    if (!window.confirm(`Give “${username}” full admin access — users, quizzes and results?${extra}`)) return;
-                }
 
-                // Leaving a student/staff role drops the fields that role owned
-                // (class memberships, class code). Say so before it happens.
+                // Leaving the teacher role drops the class code it owned.
                 const code = String(user?.TeacherCode ?? "").trim();
                 if (role !== 1 && code) {
                     if (
@@ -1012,16 +1014,12 @@ export function mount(root, ctx) {
                 submit.textContent = "Saving…";
 
                 await runAction("Profile", async () => {
-                    await updateUserProfile(
-                        uid,
-                        { Username: username, Role: role, Admin: admin },
-                        { current: user }
-                    );
+                    await updateUserProfile(uid, { Username: username, Role: role }, { current: user });
                     return `Saved “${username}”.`;
                 });
 
-                // Losing your own admin flag invalidates this page.
-                if (uid === session.user.uid && !session.isAdmin) {
+                // Losing your own admin role invalidates this page.
+                if (uid === session.user.uid && role !== 3) {
                     window.location.hash = homeRoute();
                 }
             });
@@ -1256,35 +1254,8 @@ export function mount(root, ctx) {
                         <strong>${escapeHtml(session.profile?.Username ?? session.user.email ?? "admin")}</strong>
                         · administrator
                     </p>
-                    ${overviewHtml({
-                        users: state.users,
-                        quizzes: state.quizzes,
-                        results: state.results,
-                        invites: state.invites,
-                        questionCounts: state.questionCounts,
-                        usersById: state.usersById
-                    })}
+                    ${accountsOverviewHtml({ users: state.users, invites: state.invites })}
                 `);
-
-                panel.querySelector("#cleanup-orphans")?.addEventListener("click", async (event) => {
-                    const targets = orphanResults(state.results, state.quizzes, state.usersById);
-                    if (targets.length === 0) return;
-
-                    const confirmed = window.confirm(
-                        `Delete ${targets.length} result(s)?\n\n` +
-                            "Each one has no student profile and no quiz left, so nothing can display it.\n\n" +
-                            "This cannot be undone."
-                    );
-                    if (!confirmed) return;
-
-                    const button = event.currentTarget;
-                    button.disabled = true;
-                    button.textContent = "Deleting…";
-                    await runAction("Orphan cleanup", async () => {
-                        for (const result of targets) await deleteResult(result.id);
-                        return `Deleted ${targets.length} orphaned result(s).`;
-                    });
-                });
                 return;
 
             case "users": {
@@ -1307,7 +1278,6 @@ export function mount(root, ctx) {
                 const paintUsers = () => {
                     usersHost.innerHTML = usersTableHtml({
                         users: state.users,
-                        attemptsByStudent: attemptsByStudent(),
                         query: state.userQuery,
                         editingUid: state.editingUid
                     });
@@ -1325,7 +1295,6 @@ export function mount(root, ctx) {
             case "pending":
                 paint(`<h1>Needs attention</h1>${pendingTableHtml({
                     users: state.users,
-                    results: state.results,
                     editingUid: state.editingUid
                 })}`);
                 bindUserActions(panel);
@@ -1333,117 +1302,6 @@ export function mount(root, ctx) {
 
             case "invites":
                 renderInvites();
-                return;
-
-            case "quizzes":
-                paint(`<h1>All quizzes</h1>${quizzesAdminHtml({
-                    quizzes: state.quizzes,
-                    questionCounts: state.questionCounts,
-                    attemptsByQuiz: attemptsByQuiz(),
-                    usersById: state.usersById
-                })}`);
-
-                panel.querySelectorAll("[data-quiz-results]").forEach((button) => {
-                    button.addEventListener("click", () => {
-                        state.quizFilter = button.dataset.quizResults;
-                        state.tab = "results";
-                        rememberTab("admin", state.tab);
-                        syncPageUrl("/admin", { tab: state.tab, quiz: state.quizFilter });
-                        renderTabs();
-                        renderPanel();
-                    });
-                });
-
-                panel.querySelectorAll("[data-official]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const quizId = button.dataset.official;
-                        const next = button.dataset.nextOfficial === "1";
-                        const label = button.dataset.quizLabel;
-
-                        const message = next
-                            ? `Mark “${label}” official?\n\nEvery student can then play it without joining a class.`
-                            : `Unmark “${label}” as official?\n\nIt goes back to being playable only by classes that joined its owner.`;
-                        if (!window.confirm(message)) return;
-
-                        button.disabled = true;
-                        await runAction("Official flag", async () => {
-                            await setQuizOfficial(quizId, next);
-                            return `“${label}” is ${next ? "now" : "no longer"} official.`;
-                        });
-                    });
-                });
-
-                panel.querySelectorAll("[data-delete-quiz]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const quizId = button.dataset.deleteQuiz;
-                        const label = button.dataset.quizLabel;
-                        const questions = button.dataset.quizQuestions;
-                        const attempts = state.results.filter((result) => result.quizId === quizId).length;
-
-                        const warning =
-                            `Delete “${label}” and its ${questions} question(s)?` +
-                            (attempts
-                                ? `\n\n${attempts} recorded result(s) will stay, but they will no longer show a quiz name.`
-                                : "") +
-                            "\n\nThis cannot be undone.";
-
-                        if (!window.confirm(warning)) return;
-
-                        button.disabled = true;
-                        button.textContent = "Deleting…";
-                        await runAction("Quiz delete", async () => {
-                            await deleteQuizWithQuestions(quizId);
-                            return `Deleted “${label}”.`;
-                        });
-                    });
-                });
-                return;
-
-            case "results":
-                paint(`<h1>All results</h1>
-                    <div class="filter-row">
-                        <button class="btn btn-ghost btn-small" type="button" id="export-results">Export CSV</button>
-                    </div>
-                    ${resultsAdminHtml({
-                        results: state.results,
-                        quizzes: state.quizzes,
-                        usersById: state.usersById,
-                        quizFilter: state.quizFilter
-                    })}`);
-
-                panel.querySelector("#admin-quiz-filter")?.addEventListener("change", (event) => {
-                    state.quizFilter = event.target.value;
-                    syncPageUrl("/admin", { tab: "results", quiz: state.quizFilter });
-                    renderPanel();
-                });
-
-                panel.querySelector("#export-results")?.addEventListener("click", () => {
-                    const csv = resultsCsv({
-                        results: state.results,
-                        quizzes: state.quizzes,
-                        usersById: state.usersById,
-                        quizFilter: state.quizFilter
-                    });
-                    const stamp = new Date().toISOString().slice(0, 10);
-                    const scope = state.quizFilter ? "quiz" : "all";
-                    downloadText(`results-${scope}-${stamp}.csv`, csv);
-                    setNotice("CSV exported.");
-                    renderPanel();
-                });
-
-                panel.querySelectorAll("[data-delete-result]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const resultId = button.dataset.deleteResult;
-                        if (!window.confirm("Delete this result? The student will no longer see this attempt. This cannot be undone.")) return;
-
-                        button.disabled = true;
-                        button.textContent = "Deleting…";
-                        await runAction("Result delete", async () => {
-                            await deleteResult(resultId);
-                            return "Result deleted.";
-                        });
-                    });
-                });
                 return;
 
             default:
@@ -1459,10 +1317,7 @@ export function mount(root, ctx) {
         // Remembered so "Back to dashboard" from a result returns here.
         rememberTab("admin", state.tab);
         // Drop any ?quiz= from an earlier deep link so a refresh can't resurrect it.
-        syncPageUrl("/admin", {
-            tab: state.tab,
-            quiz: state.tab === "results" ? state.quizFilter : ""
-        });
+        syncPageUrl("/admin", { tab: state.tab });
         renderTabs();
         renderPanel();
     });
@@ -1477,21 +1332,15 @@ export function mount(root, ctx) {
         renderPanel();
 
         try {
-            const [users, quizzes, results, invites] = await Promise.all([
-                fetchAllUsers(),
-                fetchAllQuizzes(),
-                fetchAllResults(),
-                fetchInvites()
-            ]);
-
-            const questionCounts = await countQuizQuestions(quizzes.map((quiz) => quiz.id));
+            // Accounts and invites only: the rules give admin no access to
+            // quizzes, results or progress any more. The content collections stay
+            // in `state` as empty arrays so the shared table builders keep a
+            // single shape.
+            const [users, invites] = await Promise.all([fetchAllUsers(), fetchInvites()]);
 
             Object.assign(state, {
                 users,
-                quizzes,
-                results,
                 invites,
-                questionCounts,
                 usersById: new Map(users.map((user) => [user.id, user])),
                 loading: false
             });

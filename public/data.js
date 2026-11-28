@@ -310,7 +310,10 @@ export async function fetchRoster(teacherUid) {
     // it was before — and drop only accounts that are definitely staff.
     return snapshot.docs
         .map((entry) => ({ id: entry.id, ...entry.data() }))
-        .filter((profile) => profile.Role !== 1 && profile.Role !== 2 && profile.Admin !== true);
+        .filter(
+            (profile) =>
+                profile.Role !== 1 && profile.Role !== 2 && profile.Role !== 3 && profile.Admin !== true
+        );
 }
 
 export async function fetchTeacherQuizzes(teacherUid) {
@@ -393,17 +396,18 @@ export async function updateUserProfile(uid, changes, { current = null } = {}) {
     const payload = {};
     if (changes.Username !== undefined) payload.Username = String(changes.Username).trim();
     if (changes.Role !== undefined) payload.Role = Number(changes.Role);
+    // The legacy Admin flag is migration-only; new writes use Role 3.
     if (changes.Admin !== undefined) payload.Admin = Boolean(changes.Admin);
 
     if (Object.keys(payload).length === 0) return;
 
     const previous = current ?? {};
     const nextRole = payload.Role ?? previous.Role;
-    const nextAdmin = payload.Admin !== undefined ? payload.Admin : previous.Admin === true;
+    const staffRoles = [1, 2, 3];
     // Only on the transition into staff: rewriting these on every save would make
     // a plain rename touch fields it has no business touching.
-    const wasStaff = previous.Role === 1 || previous.Admin === true;
-    const isStaff = nextRole === 1 || nextAdmin;
+    const wasStaff = staffRoles.includes(previous.Role) || previous.Admin === true;
+    const isStaff = staffRoles.includes(nextRole);
 
     if (isStaff && !wasStaff) {
         payload.TeacherID = [];

@@ -10,13 +10,16 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 import { doc, getDoc } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
 
-export const ROLE = { STUDENT: 0, TEACHER: 1, PENDING: 2 };
+// Role IS the account type: 0 student, 1 teacher, 2 academic coordinator,
+// 3 admin. Anything else (missing/unknown) is "no usable role" → pending.
+export const ROLE = { STUDENT: 0, TEACHER: 1, COORDINATOR: 2, ADMIN: 3 };
 
 export const session = {
     user: null,
     profile: null,
     role: null,
     isAdmin: false,
+    isCoordinator: false,
     ready: false,
     profileError: null
 };
@@ -31,6 +34,18 @@ export function onSessionChange(listener) {
 
 function emit() {
     for (const listener of listeners) listener(session);
+}
+
+/**
+ * Derives the role flags from the freshly read profile.
+ *
+ * The legacy `Admin: true` flag is still honoured so an admin keeps working if
+ * they sign in between the rules deploy and the data migration; the rules accept
+ * the same two forms. Phase 6 removes the flag and this branch together.
+ */
+function applyRole() {
+    session.isCoordinator = session.role === ROLE.COORDINATOR;
+    session.isAdmin = session.role === ROLE.ADMIN || session.profile?.Admin === true;
 }
 
 async function fetchProfile(uid) {
@@ -54,9 +69,7 @@ export function initSession() {
             session.profile = user ? await fetchProfile(user.uid) : null;
             session.role =
                 session.profile && typeof session.profile.Role === "number" ? session.profile.Role : null;
-            // Admin is a boolean flag, not a Role value: an admin keeps a normal
-            // Role so the Godot client keeps working.
-            session.isAdmin = session.profile?.Admin === true;
+            applyRole();
             session.ready = true;
             emit();
             if (!settled) {
@@ -122,7 +135,7 @@ export async function reloadProfile() {
     session.profile = await fetchProfile(session.user.uid);
     session.role =
         session.profile && typeof session.profile.Role === "number" ? session.profile.Role : null;
-    session.isAdmin = session.profile?.Admin === true;
+    applyRole();
     return session.profile;
 }
 
@@ -133,24 +146,35 @@ export function displayName() {
 /** The route a signed-in user belongs on, based on users/{uid}.Role. */
 export function homeRoute() {
     if (!session.user) return "/";
-    // Admin is a flag, not a Role, so check it before the Role branches. An
-    // admin who is also a teacher lands on the admin page and reaches their
-    // own dashboard from there.
     if (session.isAdmin) return "/admin";
+    if (session.isCoordinator) return "/coordinator";
     if (session.role === ROLE.TEACHER) return "/teacher";
     if (session.role === ROLE.STUDENT) return "/student";
     return "/pending";
 }
 
 /**
- * The user's *own* dashboard, ignoring the admin flag. `homeRoute()` answers
- * "where does this account belong" (an admin belongs in /admin); the header
- * button and the landing page need the other question, so an admin who is also
- * a teacher still has a one-click way back to their quizzes.
+ * The user's own dashboard. With four distinct account types this is always the
+ * same place as `homeRoute()` — kept as a named alias so callers read clearly.
  */
 export function ownDashboardRoute() {
-    if (!session.user) return "/";
-    if (session.role === ROLE.TEACHER) return "/teacher";
-    if (session.role === ROLE.STUDENT) return "/student";
-    return "/pending";
+    return homeRoute();
+}
+
+/** True when the profile carries one of the four real account types. */
+export function hasUsableRole() {
+    return (
+        session.role === ROLE.STUDENT ||
+        session.role === ROLE.TEACHER ||
+        session.role === ROLE.COORDINATOR ||
+        session.role === ROLE.ADMIN
+    );
+}
+
+/**
+ * Accounts that oversee every other account. Admin and coordinator can both read
+ * all users, results and progress; they differ only in what they may write.
+ */
+export function canSeeEveryone(s = session) {
+    return Boolean(s.isAdmin || s.isCoordinator);
 }

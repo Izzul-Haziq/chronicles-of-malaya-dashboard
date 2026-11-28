@@ -1,10 +1,9 @@
-import { ownDashboardRoute, ROLE } from "../session.js";
+import { ownDashboardRoute, hasUsableRole } from "../session.js";
 
 export function mount(root, ctx) {
     const { session } = ctx;
     const signedIn = Boolean(session.user);
-    const pending =
-        signedIn && session.role !== ROLE.STUDENT && session.role !== ROLE.TEACHER;
+    const pending = signedIn && !hasUsableRole();
     const dashboardHref = `#${ownDashboardRoute()}`;
 
     const actions = signedIn
