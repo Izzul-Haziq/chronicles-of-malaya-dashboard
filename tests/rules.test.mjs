@@ -162,6 +162,16 @@ async function seed() {
             total: 10
         });
 
+        // A second attempt, so the report tests never depend on a document an
+        // earlier test already claimed.
+        await setDoc(doc(db, "results", "res_second"), {
+            quizId: "quiz_own",
+            teacherId: TEACHER,
+            studentId: STUDENT,
+            score: 5,
+            total: 10
+        });
+
         await setDoc(doc(db, "joinCodes", "PAMDVYQ"), { teacherId: TEACHER });
         await setDoc(doc(db, "joinCodes", "THRCZ22"), { teacherId: OTHER_TEACHER });
 
@@ -721,6 +731,74 @@ await test("a legacy quiz with no review map still behaves as approved", async (
     // quiz_own was seeded before this flow existed: no `review`, no `visible`.
     await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: false }));
     await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: true }));
+});
+
+// -------------------------------------------------------------- quiz reports ---
+// A student flags an attempt; the document id is the result id, so one attempt
+// can be reported once and the coordinator can trace it back to real answers.
+
+const reportPayload = (overrides = {}) => ({
+    quizId: "quiz_own",
+    teacherId: TEACHER,
+    studentId: STUDENT,
+    quizNameSnapshot: "Quiz own",
+    reason: "wrong_subject",
+    note: "This is a maths quiz",
+    createdAt: Timestamp.fromMillis(Date.now()),
+    status: "open",
+    ...overrides
+});
+
+await test("a student can report their own attempt", async () => {
+    await assertSucceeds(setDoc(doc(student(), "quizReports", "res_student"), reportPayload()));
+});
+
+await test("one report per attempt: a second write is refused", async () => {
+    await assertFails(setDoc(doc(student(), "quizReports", "res_student"), reportPayload()));
+});
+
+await test("a student cannot report an attempt that is not theirs", async () => {
+    await assertFails(
+        setDoc(doc(as(OUTSIDER), "quizReports", "res_second"), reportPayload({ studentId: OUTSIDER }))
+    );
+});
+
+await test("a report cannot point at a result that does not exist", async () => {
+    await assertFails(setDoc(doc(student(), "quizReports", "res_ghost"), reportPayload()));
+});
+
+await test("a report rejects an unknown reason", async () => {
+    await assertFails(
+        setDoc(doc(student(), "quizReports", "res_second"), reportPayload({ reason: "i_dont_like_it" }))
+    );
+});
+
+await test("a report rejects unexpected fields", async () => {
+    await assertFails(
+        setDoc(doc(student(), "quizReports", "res_second"), reportPayload({ score: 99 }))
+    );
+});
+
+await test("a student cannot change the status of their own report", async () => {
+    await assertFails(updateDoc(doc(student(), "quizReports", "res_student"), { status: "dismissed" }));
+});
+
+await test("coordinator can read the report queue", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "quizReports", "res_student")));
+});
+
+await test("teacher cannot read reports", async () => {
+    await assertFails(getDoc(doc(teacher(), "quizReports", "res_student")));
+});
+
+await test("admin cannot read reports (accounts only)", async () => {
+    await assertFails(getDoc(doc(admin(), "quizReports", "res_student")));
+});
+
+await test("coordinator can dismiss a report", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizReports", "res_student"), { status: "dismissed" })
+    );
 });
 
 // -------------------------------------------------------------------- results ---

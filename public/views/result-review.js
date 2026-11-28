@@ -1,6 +1,7 @@
 import { escapeHtml } from "../html.js";
 import { homeRoute, ROLE, canSeeEveryone } from "../session.js";
 import {
+    REPORT_REASONS,
     answerCredit,
     answerIsWrong,
     describeDataError,
@@ -13,6 +14,7 @@ import {
     gradeFor,
     PASS_MARK,
     quizAttemptLimit,
+    reportQuiz,
     resultAnswerSnapshot,
     resultPercent
 } from "../data.js";
@@ -558,6 +560,72 @@ function pageBackRow(href, label) {
     </p>`;
 }
 
+/**
+ * "Report a problem" for the student who owns the attempt.
+ *
+ * It lives on the review page because this is the only place a student can see
+ * what the quiz actually asked — which is what makes the report useful. Writes
+ * `quizReports/{resultId}`, so one attempt can be reported once and the
+ * coordinator can trace it back to these exact answers.
+ */
+function mountReportForm(root, result) {
+    const card = document.createElement("section");
+    card.className = "card no-print";
+    card.innerHTML = `
+        <h2>Report a problem</h2>
+        <p class="muted small">
+            Sends this attempt to the academic coordinator. One report per attempt.
+        </p>
+        <div class="field">
+            <label for="report-reason">What is wrong?</label>
+            <select id="report-reason">
+                ${REPORT_REASONS.map(
+                    (reason) => `<option value="${reason.value}">${escapeHtml(reason.label)}</option>`
+                ).join("")}
+            </select>
+        </div>
+        <div class="field">
+            <label for="report-note">Details (optional)</label>
+            <input id="report-note" type="text" maxlength="300" placeholder="Which question?" />
+        </div>
+        <p class="alert error hidden" role="alert"></p>
+        <p class="alert ok hidden" role="status"></p>
+        <div class="form-actions">
+            <button class="btn btn-small" type="button" id="report-send">Send report</button>
+        </div>
+    `;
+
+    const links = root.querySelector(".links");
+    if (links) links.before(card);
+    else root.appendChild(card);
+
+    const select = card.querySelector("#report-reason");
+    const note = card.querySelector("#report-note");
+    const errorBox = card.querySelector(".alert.error");
+    const okBox = card.querySelector(".alert.ok");
+    const button = card.querySelector("#report-send");
+
+    button.addEventListener("click", async () => {
+        button.disabled = true;
+        errorBox.classList.add("hidden");
+        okBox.classList.add("hidden");
+        try {
+            await reportQuiz(result, { reason: select.value, note: note.value });
+            okBox.textContent = "Report sent. The academic coordinator will look at it.";
+            okBox.classList.remove("hidden");
+            button.textContent = "Report sent";
+        } catch (error) {
+            console.error("Sending the report failed", error);
+            errorBox.textContent =
+                error?.code === "permission-denied"
+                    ? "This attempt has already been reported, or it is not yours to report."
+                    : describeDataError(error);
+            errorBox.classList.remove("hidden");
+            button.disabled = false;
+        }
+    });
+}
+
 export function mount(root, ctx) {
     const { session } = ctx;
     const resultId = ctx.params?.resultId ?? "";
@@ -616,6 +684,12 @@ export function mount(root, ctx) {
                 snapshot,
                 history
             });
+
+            // Only the student who sat the attempt may flag it; staff never get
+            // this card (they act on it from the coordinator queue instead).
+            if (session.role === ROLE.STUDENT && result.studentId === session.user?.uid) {
+                mountReportForm(root, result);
+            }
 
             // Scroll in place. A plain `#missed` link would change the hash, and the
             // router treats any hash as a route — it would navigate away instead.

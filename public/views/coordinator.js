@@ -17,8 +17,11 @@ import {
     fetchAllQuizzes,
     fetchAllResults,
     fetchAllUsers,
+    fetchQuizReports,
     fetchQuizzesByReviewStatus,
+    reportReasonLabel,
     setQuizOfficial,
+    setQuizReportStatus,
     setQuizReview,
     toMillis
 } from "../data.js";
@@ -27,6 +30,7 @@ import { orphanResults, overviewHtml, quizzesAdminHtml, resultsAdminHtml, result
 const TABS = [
     { id: "overview", label: "Overview" },
     { id: "review", label: "Review queue" },
+    { id: "reports", label: "Reports" },
     { id: "quizzes", label: "Quizzes" },
     { id: "results", label: "Results" },
     { id: "students", label: "Students" }
@@ -47,6 +51,7 @@ export function mount(root, ctx) {
         quizzes: [],
         results: [],
         pending: [],
+        reports: [],
         questionCounts: new Map(),
         usersById: new Map(),
         quizFilter: ctx.params?.quiz ?? "",
@@ -93,6 +98,7 @@ export function mount(root, ctx) {
     const tabCount = (id) => {
         if (state.loading || state.error) return null;
         if (id === "review") return state.pending.length;
+        if (id === "reports") return state.reports.length;
         if (id === "quizzes") return state.quizzes.length;
         if (id === "results") return state.results.length;
         if (id === "students") return state.users.filter((user) => user.Role === 0).length;
@@ -191,6 +197,45 @@ export function mount(root, ctx) {
             <div class="table-scroll">
                 <table class="table">
                     <thead><tr><th>Quiz</th><th>Teacher</th><th>Questions</th><th>Submitted</th><th></th></tr></thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            </div>
+        `;
+    };
+
+    /** Student flags waiting on triage. */
+    const reportsHtml = () => {
+        if (state.reports.length === 0) return '<p class="empty">No open reports.</p>';
+
+        const rows = state.reports
+            .map((report) => {
+                const student = String(state.usersById.get(report.studentId)?.Username ?? "unknown");
+                const quizName = String(report.quizNameSnapshot ?? "").trim() || "(deleted quiz)";
+                return `
+                    <tr>
+                        <td>${escapeHtml(student)}</td>
+                        <td data-l="Quiz">${escapeHtml(quizName)}</td>
+                        <td data-l="What">${escapeHtml(reportReasonLabel(report.reason))}</td>
+                        <td class="muted" data-l="Note">${escapeHtml(report.note || "—")}</td>
+                        <td class="muted" data-l="Reported">${escapeHtml(stampText(report.createdAt))}</td>
+                        <td class="row-actions">
+                            <a class="btn btn-ghost btn-small" href="#/result?resultId=${encodeURIComponent(
+                                report.id
+                            )}&from=coordinator">Open attempt</a>
+                            <button class="btn btn-small" type="button"
+                                    data-report-id="${escapeHtml(report.id)}" data-report-action="actioned">Actioned</button>
+                            <button class="btn btn-ghost btn-small" type="button"
+                                    data-report-id="${escapeHtml(report.id)}" data-report-action="dismissed">Dismiss</button>
+                        </td>
+                    </tr>
+                `;
+            })
+            .join("");
+
+        return `
+            <div class="table-scroll">
+                <table class="table">
+                    <thead><tr><th>Student</th><th>Quiz</th><th>What</th><th>Note</th><th>Reported</th><th></th></tr></thead>
                     <tbody>${rows}</tbody>
                 </table>
             </div>
@@ -454,6 +499,29 @@ export function mount(root, ctx) {
                 return;
             }
 
+            case "reports":
+                paint(`<h1>Reports</h1>
+                    <p class="muted small">
+                        Students can flag an attempt from its review page. “Actioned” means the quiz was
+                        fixed; “Dismissed” means nothing was wrong.
+                    </p>
+                    ${reportsHtml()}`);
+
+                panel.querySelectorAll("[data-report-action]").forEach((button) => {
+                    button.addEventListener("click", async () => {
+                        const reportId = button.dataset.reportId;
+                        const status = button.dataset.reportAction;
+                        button.disabled = true;
+                        await runAction("Report", async () => {
+                            await setQuizReportStatus(reportId, status);
+                            return status === "actioned"
+                                ? "Report marked as actioned."
+                                : "Report dismissed.";
+                        });
+                    });
+                });
+                return;
+
             case "students":
                 paint(`<h1>Students</h1>${studentsHtml()}`);
                 return;
@@ -486,11 +554,12 @@ export function mount(root, ctx) {
         renderPanel();
 
         try {
-            const [users, quizzes, results, pending] = await Promise.all([
+            const [users, quizzes, results, pending, reports] = await Promise.all([
                 fetchAllUsers(),
                 fetchAllQuizzes(),
                 fetchAllResults(),
-                fetchQuizzesByReviewStatus(REVIEW.PENDING)
+                fetchQuizzesByReviewStatus(REVIEW.PENDING),
+                fetchQuizReports("open")
             ]);
 
             const questionCounts = await countQuizQuestions(
@@ -502,6 +571,7 @@ export function mount(root, ctx) {
                 quizzes,
                 results,
                 pending,
+                reports,
                 questionCounts,
                 usersById: new Map(users.map((user) => [user.id, user])),
                 loading: false
