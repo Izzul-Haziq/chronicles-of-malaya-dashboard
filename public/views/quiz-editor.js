@@ -1,4 +1,4 @@
-import { escapeHtml } from "../html.js";
+import { escapeHtml, toggleHidden } from "../html.js";
 import { canSeeEveryone, homeRoute } from "../session.js";
 import {
     MAX_ATTEMPTS,
@@ -170,7 +170,7 @@ export function mount(root, ctx) {
 
                 <div class="field">
                     <label class="check-row">
-                        <input id="quiz-visible" type="checkbox" checked />
+                        <input id="quiz-visible" type="checkbox" />
                         <span>Visible to students</span>
                     </label>
                     <p class="muted small">
@@ -197,7 +197,7 @@ export function mount(root, ctx) {
             <div class="form-actions">
                 <button class="btn btn-ghost" type="button" id="add-question">Add question</button>
                 <button class="btn" type="button" id="save-quiz" disabled>Save quiz</button>
-                <button class="btn btn-ghost" type="button" id="review-action" hidden></button>
+                <button class="btn btn-ghost hidden" type="button" id="review-action"></button>
                 <a class="btn btn-ghost" href="#${escapeHtml(backTo)}">Cancel</a>
             </div>
         </section>
@@ -228,7 +228,10 @@ export function mount(root, ctx) {
         if (!quizId) {
             reviewPanel.innerHTML =
                 '<p class="muted small">New quizzes are saved as a draft and stay invisible until the academic coordinator approves them. Save this one first, then submit it for review.</p>';
-            reviewButton.hidden = true;
+            // Nothing to submit yet, and a new quiz is never visible: the box is
+            // disabled and clear rather than ticked-but-frozen.
+            toggleHidden(reviewButton, true);
+            visibleInput.checked = false;
             visibleInput.disabled = true;
             return;
         }
@@ -248,15 +251,15 @@ export function mount(root, ctx) {
         }" role="status">${escapeHtml(text)}</p>`;
 
         if (status === REVIEW.DRAFT || status === REVIEW.REJECTED) {
-            reviewButton.hidden = false;
+            toggleHidden(reviewButton, false);
             reviewButton.dataset.reviewAction = "submit";
             reviewButton.textContent = "Submit for review";
         } else if (status === REVIEW.PENDING) {
-            reviewButton.hidden = false;
+            toggleHidden(reviewButton, false);
             reviewButton.dataset.reviewAction = "withdraw";
             reviewButton.textContent = "Withdraw submission";
         } else {
-            reviewButton.hidden = true;
+            toggleHidden(reviewButton, true);
         }
 
         visibleInput.disabled = status !== REVIEW.APPROVED;
@@ -467,7 +470,16 @@ export function mount(root, ctx) {
             }
 
             await saveQuizQuestions(id, state.questions, state.existingIds);
-            window.location.hash = `#${backTo}`;
+
+            if (!quizId) {
+                // A brand-new quiz goes straight back into its own editor: the
+                // next step is "Submit for review", and that button lives here.
+                window.location.hash = `#/quiz-editor?quizId=${encodeURIComponent(
+                    id
+                )}&back=${encodeURIComponent(backTo)}`;
+            } else {
+                window.location.hash = `#${backTo}`;
+            }
         } catch (error) {
             console.error("Save quiz failed", error);
             showError(describeDataError(error));
