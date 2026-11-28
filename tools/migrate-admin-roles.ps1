@@ -53,7 +53,13 @@ function Get-Token {
 
     if ([int]$resp.StatusCode -eq 401) {
         Write-Host "Access token expired; asking the CLI to refresh it..."
+        # firebase writes its progress banner to stderr, which PowerShell turns
+        # into a terminating NativeCommandError while ErrorActionPreference is
+        # "Stop"; relax it for this one call.
+        $previous = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
         firebase projects:list --json *> $null
+        $ErrorActionPreference = $previous
         $cfg = Get-Content -LiteralPath $storePath -Raw | ConvertFrom-Json
         $token = $cfg.tokens.access_token
     }
@@ -135,7 +141,14 @@ foreach ($account in $candidates) {
         @{ fields = @{ Role = @{ integerValue = 3 } } } | ConvertTo-Json -Depth 6
     }
     $content = New-Object System.Net.Http.StringContent($body, [System.Text.Encoding]::UTF8, "application/json")
-    $resp = $http.PatchAsync("$docsBase/users/$($account.Id)?$updateMask", $content).Result
+    # Windows PowerShell runs on .NET Framework, whose HttpClient has no
+    # PatchAsync (added in .NET 5), so build the request by hand.
+    $request = New-Object System.Net.Http.HttpRequestMessage
+    $request.Method = New-Object System.Net.Http.HttpMethod("PATCH")
+    $request.RequestUri = New-Object System.Uri("$docsBase/users/$($account.Id)?$updateMask")
+    $request.Content = $content
+    $resp = $http.SendAsync($request).Result
+    $request.Dispose()
     if ([int]$resp.StatusCode -eq 200) {
         Write-Host ("  updated {0}" -f $account.Id)
     } else {
