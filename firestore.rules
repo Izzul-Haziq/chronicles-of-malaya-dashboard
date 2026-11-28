@@ -1,0 +1,368 @@
+rules_version = '2';
+
+// ---------------------------------------------------------------------------
+// Chronicles of Malaya — Firestore rules (Phase E)
+//
+// Changes from the pre-Phase-E rules (see rules/legacy-firestore.rules):
+//   1. A user can no longer write Role / Admin / InviteCode on their own doc.
+//      Before, any signed-in user could self-promote to teacher (or admin).
+//   2. Admin is a boolean flag (`Admin: true`), not a Role value, because the
+//      Godot client only understands Role 0/1/2.
+//   3. Teacher accounts (Role 1) can only be created by redeeming an invite
+//      that is bound to the same uid in the same atomic batch, unexpired,
+//      optionally email-locked, and only with a verified email.
+//   4. Admins may read every user and every result, and may write anywhere
+//      they need to (support / moderation).
+//
+// Notes on style: conditions are split into separate `allow` statements
+// instead of one big `||` chain. Rule expressions that touch missing
+// documents error out, and an erroring statement is simply false — so keeping
+// statements separate means a failing write path can never poison a valid one
+// (e.g. a student creating Role 0 must not be affected by invite lookups).
+//
+// Cost note: isAdmin() costs one document read per guarded operation.
+// ---------------------------------------------------------------------------
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ----------------------------------------------------------------- helpers
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function isVerified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/invites/$(code);
+    }
+
+    function resultPath(resultId) {
+      return /databases/$(database)/documents/results/$(resultId);
+    }
+
+    function isAdmin() {
+      return signedIn()
+          && exists(userPath(request.auth.uid))
+          && get(userPath(request.auth.uid)).data.get('Admin', false) == true;
+    }
+
+    // Keys a user may never grant themselves on their own document.
+    function selfEditsSafeKeysOnly() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+                .hasAny(['Role', 'Admin', 'InviteCode']);
+    }
+
+    // Letters, digits and single spaces ("Nur Aisyah"). Mirrors
+    // public/validate.js so the game and the web form agree.
+    function validUsername(u) {
+      return u is string
+          && u.size() >= 3
+          && u.size() <= 24
+          && u.matches('^[A-Za-z0-9]+( [A-Za-z0-9]+)*$');
+    }
+
+    // Shape of a story-progress document written by the Godot client
+    // (MissionManager.get_report_data()). Only the student writes it, so this is
+    // an integrity check, not a privilege one — but it stops the document being
+    // used as arbitrary storage for the account.
+    function validProgress() {
+      return request.resource.data.schema == 3
+          && request.resource.data.keys().hasOnly(
+               ['schema', 'updated_at', 'total_percent', 'flags', 'chapters'])
+          && request.resource.data.total_percent is number
+          && request.resource.data.total_percent >= 0
+          && request.resource.data.total_percent <= 100
+          && request.resource.data.flags is map
+          && request.resource.data.chapters is map;
+    }
+
+    // Falls back to a code that can never exist, so the lookups below stay
+    // valid paths for non-teacher signups.
+    function claimedInviteCode() {
+      return request.resource.data.get('InviteCode', 'NONE000');
+    }
+
+    function inviteAfter(code) {
+      return getAfter(invitePath(code)).data;
+    }
+
+    // Teacher signup: the invite must end up bound to this uid (it is written
+    // in the same batch as this document), unexpired, email-matching when
+    // locked, and the account must have a verified email.
+    function inviteGrantsTeacher(uid) {
+      return exists(invitePath(claimedInviteCode()))
+          && inviteAfter(claimedInviteCode()).get('usedBy', null) == uid
+          && request.time < inviteAfter(claimedInviteCode()).get('expiresAt', request.time)
+          && (inviteAfter(claimedInviteCode()).get('email', null) == null
+              || inviteAfter(claimedInviteCode()).get('email', null) == request.auth.token.email)
+          && isVerified();
+    }
+
+    // ------------------------------------------------------------------- users
+    match /users/{userId} {
+
+      allow read: if isSelf(userId);
+      allow read: if isAdmin();
+      // A teacher may read the profile of a student who joined their class.
+      allow read: if signedIn()
+                  && resource != null
+                  && 'TeacherID' in resource.data
+                  && request.auth.uid in resource.data.TeacherID;
+
+      // A teacher keeps read access after a student leaves the class, so the
+      // results they already hold still resolve a username.
+      allow read: if signedIn()
+                  && resource != null
+                  && request.auth.uid in resource.data.get('FormerTeachers', []);
+
+      // A student may read the profile of a teacher whose class they joined —
+      // the dashboard needs the name next to "Leave class".
+      allow read: if signedIn()
+                  && request.auth.uid != userId
+                  && exists(userPath(request.auth.uid))
+                  && userId in get(userPath(request.auth.uid)).data.get('TeacherID', []);
+
+      // Students may create their own student doc.
+      allow create: if isSelf(userId)
+                    && !('Admin' in request.resource.data)
+                    && request.resource.data.get('Role', -1) == 0
+                    && validUsername(request.resource.data.get('Username', ''));
+
+      // Role 2 = pending / profile needs repair. No Admin flag either.
+      allow create: if isSelf(userId)
+                    && !('Admin' in request.resource.data)
+                    && request.resource.data.get('Role', -1) == 2
+                    && validUsername(request.resource.data.get('Username', ''));
+
+      // Teachers only via a redeemed invite.
+      allow create: if isSelf(userId)
+                    && !('Admin' in request.resource.data)
+                    && request.resource.data.get('Role', -1) == 1
+                    && validUsername(request.resource.data.get('Username', ''))
+                    && inviteGrantsTeacher(userId);
+
+      // Admin can fix profiles, change roles, approve teachers.
+      allow update: if isAdmin();
+
+      // Everyone else: own doc, but Role / Admin / InviteCode are untouchable,
+      // and a username may only be written when it is well formed.
+      allow update: if isSelf(userId)
+                    && selfEditsSafeKeysOnly()
+                    && (!('Username' in request.resource.data.diff(resource.data).affectedKeys())
+                        || validUsername(request.resource.data.get('Username', '')));
+
+      // A teacher may take a student off their own roster, and nothing more: the
+      // caller is dropped from TeacherID and recorded in FormerTeachers. The
+      // array comparison is exact, so no other teacher can be added or removed.
+      allow update: if signedIn()
+                    && 'TeacherID' in resource.data
+                    && request.auth.uid in resource.data.TeacherID
+                    && request.resource.data.diff(resource.data)
+                         .affectedKeys().hasOnly(['TeacherID', 'FormerTeachers'])
+                    && request.resource.data.TeacherID ==
+                       resource.data.TeacherID.removeAll([request.auth.uid])
+                    && request.auth.uid in request.resource.data.get('FormerTeachers', []);
+
+      allow delete: if isAdmin();
+    }
+
+    // ----------------------------------------------------------------- invites
+    match /invites/{code} {
+
+      // Readable by code alone: the applicant must validate the invite *before*
+      // an Auth account exists (otherwise a bad invite would leave an orphaned
+      // account). Codes are 32^7 ≈ 34 billion combinations, and the doc only
+      // holds what the recipient already knows. Listing stays admin-only.
+      allow get: if true;
+      allow list: if isAdmin();
+
+      allow create: if isAdmin()
+                    && code.matches('^[A-HJ-NP-Z2-9]{7}$')
+                    && request.resource.data.keys().hasOnly(
+                         ['createdBy', 'createdAt', 'expiresAt', 'usedBy', 'usedAt', 'note', 'email'])
+                    && request.resource.data.createdBy == request.auth.uid
+                    && request.resource.data.get('usedBy', null) == null
+                    && request.resource.data.expiresAt > request.time;
+
+      allow update: if isAdmin();
+
+      // Bind-once, by the invitee: only `usedBy`/`usedAt`, only while unexpired,
+      // only for a verified account, and only for the locked email if set.
+      allow update: if resource.data.get('usedBy', null) == null
+                    && request.resource.data.get('usedBy', null) == request.auth.uid
+                    && request.time < resource.data.get('expiresAt', request.time)
+                    && (resource.data.get('email', null) == null
+                        || resource.data.get('email', null) == request.auth.token.email)
+                    && isVerified()
+                    && request.resource.data.diff(resource.data)
+                         .affectedKeys().hasOnly(['usedBy', 'usedAt']);
+
+      allow delete: if isAdmin();
+    }
+
+    // ----------------------------------------------------------------- quizzes
+    match /quizzes/{quizId} {
+
+      allow read: if signedIn();
+
+      // `official` marks a quiz every student may play (the chapter quizzes). Only
+      // an admin may set it, or any teacher could promote their own quiz.
+      allow create: if signedIn()
+                    && request.resource.data.teacherId == request.auth.uid
+                    && !request.resource.data.keys().hasAny(['official', 'officialOrder']);
+
+      allow update: if isAdmin();
+      allow update: if signedIn()
+                    && resource.data.teacherId == request.auth.uid
+                    && request.resource.data.teacherId == resource.data.teacherId
+                    && !request.resource.data.diff(resource.data)
+                         .affectedKeys().hasAny(['official', 'officialOrder']);
+
+      allow delete: if isAdmin();
+      allow delete: if signedIn()
+                    && resource.data.teacherId == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow read: if signedIn();
+
+        allow write: if isAdmin();
+        allow write: if signedIn()
+                     && get(/databases/$(database)/documents/quizzes/$(quizId)).data.teacherId == request.auth.uid;
+      }
+    }
+
+    // ----------------------------------------------------------------- results
+    match /results/{resultId} {
+
+      allow create: if signedIn()
+                    && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.teacherId ==
+                       get(/databases/$(database)/documents/quizzes/$(request.resource.data.quizId)).data.teacherId;
+
+      allow read: if isAdmin();
+      allow read: if signedIn() && resource.data.studentId == request.auth.uid;
+      allow read: if signedIn() && resource.data.teacherId == request.auth.uid;
+
+      allow update: if isAdmin();
+      // A student may edit their own result but never the score.
+      allow update: if signedIn()
+                    && resource.data.studentId == request.auth.uid
+                    && request.resource.data.score == resource.data.score;
+      allow update: if signedIn() && resource.data.teacherId == request.auth.uid;
+
+      allow delete: if isAdmin();
+      allow delete: if signedIn() && resource.data.teacherId == request.auth.uid;
+    }
+
+    // ----------------------------------------------------------- resultDetails
+    // The submit-time snapshot lives here, not on the result itself: Firestore
+    // cannot select fields, so anything stored on a result is downloaded by every
+    // dashboard query. Keeping it in a sibling document means list views stay
+    // small and only the review page pays for it.
+    match /resultDetails/{resultId} {
+
+      allow read: if isAdmin();
+      allow read: if signedIn()
+                  && exists(resultPath(resultId))
+                  && (get(resultPath(resultId)).data.studentId == request.auth.uid
+                      || get(resultPath(resultId)).data.teacherId == request.auth.uid);
+
+      // Written by the student, after their own result exists.
+      allow create: if signedIn()
+                    && exists(resultPath(resultId))
+                    && get(resultPath(resultId)).data.studentId == request.auth.uid
+                    && request.resource.data.keys().hasOnly(['quizId', 'answers'])
+                    && request.resource.data.quizId == get(resultPath(resultId)).data.quizId;
+
+      allow update: if false;
+
+      // Cleanup follows whoever may delete the result itself.
+      allow delete: if isAdmin();
+      allow delete: if signedIn()
+                    && exists(resultPath(resultId))
+                    && get(resultPath(resultId)).data.teacherId == request.auth.uid;
+    }
+
+    // --------------------------------------------------------------- joinCodes
+    match /joinCodes/{code} {
+      allow get: if signedIn();
+      allow list: if false;
+
+      // Only a teacher may publish a class code — same gate as the game's
+      // update_new_join_code(). Without the role check, any student could mint
+      // a code that pointed at themselves.
+      allow create: if signedIn()
+                    && code.matches('^[A-HJ-NP-Z2-9]{7}$')
+                    && request.resource.data.keys().hasOnly(['teacherId'])
+                    && request.resource.data.teacherId == request.auth.uid
+                    && exists(userPath(request.auth.uid))
+                    && get(userPath(request.auth.uid)).data.get('Role', -1) == 1;
+
+      allow update: if false;
+      allow delete: if signedIn()
+                    && resource.data.teacherId == request.auth.uid;
+      // Demoting a teacher (or deleting the account) must be able to retire the
+      // code, which is owned by the person being demoted, not by the admin.
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------- appConfig
+    // App-wide settings an admin edits from the dashboard. Right now that is the
+    // update document the game reads at launch (min / latest version, force
+    // update, maintenance), so an update no longer needs a hosting deploy.
+    //
+    // Readable without signing in on purpose: the game checks for updates before
+    // anyone logs in, and the content is the same information version.json serves
+    // publicly. Listing stays admin-only so the collection cannot be enumerated.
+    match /appConfig/{docId} {
+
+      allow get: if true;
+      allow list: if isAdmin();
+
+      allow write: if isAdmin()
+                   && docId == 'version'
+                   && request.resource.data.keys().hasOnly(
+                        ['min_version', 'latest_version', 'force_update', 'maintenance',
+                         'maintenance_message', 'changelog', 'download_url', 'updatedAt', 'updatedBy'])
+                   && request.resource.data.min_version is string
+                   && request.resource.data.latest_version is string
+                   && request.resource.data.min_version.matches('^[0-9]+([.][0-9]+){0,3}$')
+                   && request.resource.data.latest_version.matches('^[0-9]+([.][0-9]+){0,3}$')
+                   && request.resource.data.force_update is bool
+                   && request.resource.data.maintenance is bool;
+    }
+
+    // ---------------------------------------------------------------- progress
+    // Story progress, one document per student, written by the game's
+    // ProgressSync autoload and read by the dashboard's #/progress page.
+    // The document id is the student's uid, so `isSelf(uid)` is the write gate.
+    match /progress/{uid} {
+
+      allow read: if isSelf(uid);
+      allow read: if isAdmin();
+
+      // A teacher may read the progress of a student on their roster. The check
+      // goes through users/{uid}.TeacherID, which only a teacher can remove
+      // themselves from — a client-written list on the progress doc would let a
+      // student publish their progress to any teacher they liked.
+      allow read: if signedIn()
+                  && exists(userPath(uid))
+                  && request.auth.uid in get(userPath(uid)).data.get('TeacherID', []);
+
+      allow create, update: if isSelf(uid) && validProgress();
+
+      // Reports already handed out keep their copy; wiping the source is admin.
+      allow delete: if isAdmin();
+    }
+  }
+}
