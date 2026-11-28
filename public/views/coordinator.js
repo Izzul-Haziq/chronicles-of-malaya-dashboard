@@ -207,7 +207,15 @@ export function mount(root, ctx) {
     const reportsHtml = () => {
         if (state.reports.length === 0) return '<p class="empty">No open reports.</p>';
 
-        const rows = state.reports
+        // A report from the game carries no timestamp of its own (see
+        // FirebaseManager.report_quiz), so it is dated from the attempt it points
+        // at — which is server-stamped and more meaningful anyway.
+        const attemptTime = (report) =>
+            toMillis(report.createdAt) ||
+            toMillis(state.results.find((entry) => entry.id === report.id)?.submitted_at);
+
+        const rows = [...state.reports]
+            .sort((a, b) => attemptTime(b) - attemptTime(a))
             .map((report) => {
                 const student = String(state.usersById.get(report.studentId)?.Username ?? "unknown");
                 // Prefer the quiz as it exists now; the snapshot is only a fallback
@@ -217,13 +225,15 @@ export function mount(root, ctx) {
                     String(quiz?.name ?? "").trim() ||
                     String(report.quizNameSnapshot ?? "").trim() ||
                     "(deleted quiz)";
+                const result = state.results.find((entry) => entry.id === report.id);
+                const when = report.createdAt ?? result?.submitted_at ?? null;
                 return `
                     <tr>
                         <td>${escapeHtml(student)}</td>
                         <td data-l="Quiz">${escapeHtml(quizName)}</td>
                         <td data-l="What">${escapeHtml(reportReasonLabel(report.reason))}</td>
                         <td class="muted" data-l="Note">${escapeHtml(report.note || "—")}</td>
-                        <td class="muted" data-l="Reported">${escapeHtml(stampText(report.createdAt))}</td>
+                        <td class="muted" data-l="When">${escapeHtml(stampText(when))}</td>
                         <td class="row-actions">
                             <a class="btn btn-ghost btn-small" href="#/result?resultId=${encodeURIComponent(
                                 report.id
@@ -241,7 +251,7 @@ export function mount(root, ctx) {
         return `
             <div class="table-scroll">
                 <table class="table">
-                    <thead><tr><th>Student</th><th>Quiz</th><th>What</th><th>Note</th><th>Reported</th><th></th></tr></thead>
+                    <thead><tr><th>Student</th><th>Quiz</th><th>What</th><th>Note</th><th>When</th><th></th></tr></thead>
                     <tbody>${rows}</tbody>
                 </table>
             </div>
