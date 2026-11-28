@@ -1,0 +1,2377 @@
+/* Chronicles of Malaya — dashboard theme.
+ *
+ * The whole palette lives in :root. Change those values to re-theme every page;
+ * nothing below the token block should hardcode a colour.
+ */
+:root {
+    color-scheme: dark;
+
+    /* surfaces */
+    --bg: #222d42;
+    --bg-top: #26324b;
+    --surface: #2d3a55;
+    --surface-alt: #34456a;
+    --tint: #37466a;
+    --field: #26324b;
+    --line: #42526f;
+
+    /* text */
+    --ink: #eef2f9;
+    --muted: #a8b5cc;
+
+    /* accents */
+    --brand: #52d1b8;
+    --brand-dark: #3fb9a2;
+    --brand-ink: #0e2a35;
+    --highlight: #f2b84b;
+
+    /* state */
+    --danger: #ff9d95;
+    --danger-bg: #4b3342;
+    --danger-line: #6b4a57;
+    --ok: #7fe3a9;
+    --ok-bg: #285049;
+    --ok-line: #35695c;
+    --warn-bg: #453a2a;
+
+    /* shape */
+    --radius: 8px;
+    --r: 14px;
+    --shadow: 0 1px 2px rgba(10, 18, 35, 0.25), 0 8px 22px rgba(10, 18, 35, 0.18);
+    --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+
+    /* legacy names, kept so older rules keep working */
+    --text: var(--ink);
+    --border: var(--line);
+    --accent: var(--brand);
+    --accent-dark: var(--brand-dark);
+    --danger-text: var(--danger);
+    --ok-text: var(--ok);
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html {
+    -webkit-text-size-adjust: 100%;
+}
+
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    background-image: linear-gradient(180deg, var(--bg-top) 0, var(--bg) 320px);
+    color: var(--ink);
+    font: 15px/1.55 var(--font);
+}
+
+a {
+    color: var(--brand);
+}
+
+/* ---------- Utilities ---------- */
+
+.muted {
+    color: var(--muted);
+}
+
+.small {
+    font-size: 13px;
+}
+
+.hidden {
+    display: none !important;
+}
+
+.mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 13px;
+    letter-spacing: 0.04em;
+}
+
+/* ---------- Layout ---------- */
+
+.topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 20px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+}
+
+.brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-weight: 700;
+    color: var(--ink);
+    text-decoration: none;
+}
+
+.brand-icon {
+    display: block;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    object-fit: contain;
+    background: #fff;
+    padding: 2px;
+}
+
+.spacer {
+    flex: 1;
+}
+
+.who {
+    max-width: 11rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    padding: 0 6px;
+}
+
+/* ---------- Icons ----------
+ *
+ * The source PNGs are black glyphs on transparency, which vanish on the dark
+ * header. Masking them lets `currentColor` tint each one to match the control it
+ * sits in, and costs nothing at runtime: the file is only ever used as a shape.
+ */
+
+.icon {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+    vertical-align: -0.16em;
+    background-color: currentColor;
+    -webkit-mask-repeat: no-repeat;
+    -webkit-mask-position: center;
+    -webkit-mask-size: contain;
+    mask-repeat: no-repeat;
+    mask-position: center;
+    mask-size: contain;
+}
+
+.icon-printer {
+    -webkit-mask-image: url("./assets/printer.png");
+    mask-image: url("./assets/printer.png");
+}
+
+.icon-settings {
+    -webkit-mask-image: url("./assets/setting.png");
+    mask-image: url("./assets/setting.png");
+}
+
+/* A square button whose only content is an icon. */
+.icon-btn {
+    min-height: 34px;
+    padding: 6px 8px;
+}
+
+.copy-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.app {
+    flex: 1;
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px 16px 40px;
+    display: grid;
+    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+}
+
+/* Every page puts its blocks straight into .app; the teacher dashboard opts
+   into the two-column split below. */
+.app > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+
+.footer {
+    padding: 16px 20px;
+    font-size: 12px;
+    text-align: center;
+    border-top: 1px solid var(--line);
+}
+
+/* ---------- Cards ---------- */
+
+.card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    box-shadow: var(--shadow);
+    padding: 20px;
+    min-width: 0;
+}
+
+.card-hero {
+    background: linear-gradient(135deg, var(--surface-alt), var(--surface) 60%);
+    border-top: 4px solid var(--highlight);
+}
+
+.hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 14px 0 0;
+}
+
+.card.narrow {
+    width: 100%;
+    max-width: 420px;
+    justify-self: center;
+}
+
+.card h1 {
+    margin: 0 0 4px;
+    font-size: clamp(20px, 18px + 0.6vw, 26px);
+    line-height: 1.2;
+    letter-spacing: -0.01em;
+}
+
+.card h2 {
+    margin: 0 0 10px;
+    font-size: 17px;
+    line-height: 1.2;
+}
+
+.card > .muted {
+    margin-top: 0;
+}
+
+/* ---------- Summary tiles (teacher dashboard) ---------- */
+
+.stat-tiles {
+    margin: 16px 0 0;
+    display: grid;
+    grid-auto-flow: column;
+    grid-template-rows: auto auto;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 2px 10px;
+}
+
+.stat-tiles dt {
+    grid-row: 1;
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    background: var(--tint);
+    padding: 11px 14px 2px;
+    border-radius: 12px 12px 0 0;
+}
+
+.stat-tiles dd {
+    grid-row: 2;
+    margin: 0;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.1;
+    background: var(--tint);
+    padding: 0 14px 12px;
+    border-radius: 0 0 12px 12px;
+    word-break: break-word;
+}
+
+.stat-tiles dd:last-of-type {
+    font-size: 15px;
+    font-weight: 600;
+    padding-top: 8px;
+}
+
+/* ---------- Label / value lists (settings, admin) ---------- */
+
+dl.meta {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 16px;
+    margin: 16px 0 0;
+    font-size: 14px;
+}
+
+dl.meta dt {
+    color: var(--muted);
+}
+
+dl.meta dd {
+    margin: 0;
+    word-break: break-word;
+}
+
+/* ---------- Forms ---------- */
+
+.form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    margin-top: 16px;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.field label {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.field input,
+.field select,
+.field textarea,
+.option-row input[type="text"],
+.filter-row input[type="search"],
+.filter-row select,
+.invite-link,
+.user-editor .field input,
+.user-editor .field select {
+    padding: 9px 11px;
+    font: inherit;
+    color: var(--ink);
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    max-width: 100%;
+}
+
+.field textarea,
+select {
+    resize: vertical;
+}
+
+.field input:focus,
+.field select:focus,
+.field textarea:focus,
+.input:focus {
+    outline: 2px solid var(--highlight);
+    outline-offset: 1px;
+}
+
+.field input.is-invalid {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+}
+
+.field input.is-invalid:focus {
+    outline-color: var(--danger);
+}
+
+.field-row {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.field-row .field {
+    flex: 1 1 180px;
+}
+
+.form-actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 18px;
+}
+
+.form-actions a {
+    text-decoration: none;
+}
+
+.check-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.check-row input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+    accent-color: var(--brand);
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 40px;
+    padding: 9px 16px;
+    font: 600 14px var(--font);
+    color: var(--brand-ink);
+    background: var(--brand);
+    border: 1px solid var(--brand);
+    border-radius: 10px;
+    cursor: pointer;
+    text-decoration: none;
+    transition: filter 0.15s, background 0.15s;
+}
+
+.btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+.btn:focus-visible {
+    outline: 3px solid var(--highlight);
+    outline-offset: 2px;
+}
+
+.btn:disabled {
+    opacity: 0.55;
+    cursor: progress;
+}
+
+.btn-ghost {
+    color: var(--brand);
+    background: transparent;
+    border-color: var(--line);
+}
+
+.btn-ghost:hover:not(:disabled) {
+    background: var(--tint);
+    filter: none;
+}
+
+.btn-small {
+    min-height: 34px;
+    padding: 4px 11px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.btn-danger {
+    color: var(--danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+    filter: none;
+}
+
+/* ---------- Messages ---------- */
+
+.alert {
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 14px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+}
+
+.alert.error {
+    color: var(--danger);
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+}
+
+.alert.ok {
+    color: var(--ok);
+    background: var(--ok-bg);
+    border-color: var(--ok-line);
+}
+
+.links {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 18px;
+    font-size: 13px;
+}
+
+/* Back link above the title, so it is reachable without scrolling to the end. */
+.back-row {
+    margin: 0 0 12px;
+}
+
+.back-row a {
+    text-decoration: none;
+}
+
+/* ---------- Tables ---------- */
+
+.table-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 8px 0 4px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+}
+
+.table th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    background: var(--tint);
+    padding: 10px 14px;
+    white-space: nowrap;
+}
+
+.table td {
+    padding: 10px 14px;
+    text-align: left;
+    vertical-align: middle;
+    border-top: 1px solid var(--line);
+}
+
+.table tbody tr:hover {
+    background: var(--tint);
+}
+
+.table tbody tr.is-editing td {
+    background: var(--tint);
+    border-bottom-color: transparent;
+}
+
+.row-actions a {
+    text-decoration: none;
+}
+
+/* A table cell must stay a table cell: making it a flex container takes it out
+   of column sizing, which let the buttons overlap the column beside them. */
+.table td.row-actions {
+    white-space: nowrap;
+}
+
+@media (min-width: 641px) {
+    .table td.row-actions {
+        text-align: right;
+        width: 1%;
+    }
+
+    .table td.row-actions > * + * {
+        margin-left: 6px;
+    }
+}
+
+.empty {
+    margin: 8px 0;
+    padding: 4px 0;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+/* Sortable column headers */
+.th-sort {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.th-sort:hover {
+    color: var(--brand);
+    text-decoration: underline;
+}
+
+.th-sort.is-active {
+    color: var(--ink);
+}
+
+/* Pagination under a long table */
+.pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+
+.pager .row-actions {
+    display: flex;
+    gap: 6px;
+}
+
+/* The sort dropdown only exists for phones, where table headers are hidden. */
+@media (min-width: 641px) {
+    .sort-wide-hidden {
+        display: none;
+    }
+}
+
+/* ---------- Tags ---------- */
+
+.tag {
+    display: inline-block;
+    padding: 2px 9px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.tag-taken {
+    color: var(--ok);
+    background: var(--ok-bg);
+}
+
+.tag-new {
+    color: var(--brand);
+    background: var(--tint);
+}
+
+.tag-warn {
+    color: var(--highlight);
+    background: var(--warn-bg);
+}
+
+.tag-partial {
+    color: #ffd479;
+    background: rgba(242, 184, 75, 0.16);
+    border: 1px solid rgba(242, 184, 75, 0.45);
+}
+
+/* ---------- Class code ---------- */
+
+.code-display {
+    margin: 8px 0 16px;
+    padding: 14px;
+    text-align: center;
+    border: 2px dashed var(--highlight);
+    border-radius: 12px;
+    background: var(--tint);
+    color: var(--ink);
+    font: 700 clamp(24px, 22px + 1.4vw, 34px) ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    letter-spacing: 0.25em;
+    user-select: all;
+    word-break: break-all;
+}
+
+.form-actions .btn {
+    flex: 1 1 9rem;
+}
+
+/* Class code: a compact strip — code on the left, actions on the right. */
+.code-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0 4px;
+}
+
+.code-row .code-display {
+    flex: 1 1 240px;
+    margin: 0;
+}
+
+.code-row .form-actions {
+    flex: 0 1 auto;
+    margin-top: 0;
+}
+
+.code-row .form-actions .btn {
+    flex: 0 0 auto;
+}
+
+.invite-link {
+    width: 100%;
+    margin-top: 6px;
+    font-size: 13px;
+}
+
+.invite-hint {
+    margin: 12px 0 0;
+}
+
+/* ---------- Filter row ---------- */
+
+.filter-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.filter-row input[type="search"] {
+    min-width: 220px;
+}
+
+/* ---------- Admin: tabs + stats ---------- */
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+}
+
+.tab {
+    padding: 7px 13px;
+    font: inherit;
+    font-size: 14px;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    cursor: pointer;
+}
+
+.tab:hover {
+    color: var(--brand);
+    background: var(--tint);
+}
+
+.tab.is-active {
+    color: var(--brand-ink);
+    background: var(--brand);
+    border-color: var(--brand);
+    font-weight: 600;
+}
+
+.tab-count {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 0 6px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 999px;
+    background: var(--field);
+    color: var(--muted);
+}
+
+.tab.is-active .tab-count {
+    background: rgba(14, 42, 53, 0.18);
+    color: var(--brand-ink);
+}
+
+/* ---------- Page with its own navigation ----------
+   One markup, two shapes: a tab row on narrow screens, a sidebar from 900px up. */
+
+.page-with-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-content: start;
+}
+
+.tabs-nav {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+}
+
+.page-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-content: start;
+    min-width: 0;
+}
+
+.page-body > * {
+    grid-column: 1 / -1;
+    min-width: 0;
+}
+
+.stat-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    margin-top: 4px;
+}
+
+.stat {
+    padding: 12px 14px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.stat-value {
+    display: block;
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.2;
+    word-break: break-word;
+}
+
+.stat-label {
+    display: block;
+    margin-top: 2px;
+    font-size: 12px;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.section-title {
+    margin: 22px 0 8px;
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+/* Group heading inside a card (e.g. Official / From your classes). */
+.quiz-group {
+    margin: 22px 0 8px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+    font-size: 14px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.quiz-group:first-of-type {
+    margin-top: 12px;
+}
+
+.issues {
+    margin: 0;
+    padding-left: 20px;
+    font-size: 14px;
+    color: var(--danger);
+}
+
+.issues li + li {
+    margin-top: 4px;
+}
+
+/* ---------- Admin: inline account editor ---------- */
+
+.editor-row td {
+    padding: 0 10px 14px;
+    background: var(--tint);
+}
+
+.user-editor {
+    padding: 14px;
+    background: var(--surface-alt);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.user-editor .field-row {
+    margin-bottom: 10px;
+}
+
+.user-editor .form-actions {
+    margin-top: 10px;
+}
+
+.checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 400;
+    color: var(--ink);
+}
+
+.user-editor p.small {
+    margin: 0;
+}
+
+/* ---------- Quiz editor ---------- */
+
+.question-editor {
+    margin-top: 18px;
+    padding: 16px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.question-editor-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+}
+
+.question-editor h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.question-order-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.question-order-actions button[disabled] {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.option-edit-list {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.option-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.option-row input[type="text"] {
+    flex: 1;
+    padding: 7px 10px;
+}
+
+.option-toggle {
+    display: flex;
+    align-items: center;
+}
+
+/* ---------- Result review ---------- */
+
+.question-card {
+    padding: 16px 18px;
+    margin-top: 12px;
+    background: var(--field);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.question-card:last-of-type {
+    margin-bottom: 12px;
+}
+
+.question-card h3 {
+    margin: 0 0 6px;
+    font-size: 12px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.question-text {
+    margin: 0 0 10px;
+    font-weight: 600;
+}
+
+.option-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.option-list .option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-width: 0;
+    padding: 8px 11px;
+    font-size: 14px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+
+.option-list .option.is-correct {
+    color: var(--ok);
+    background: var(--ok-bg);
+    border-color: var(--ok-line);
+}
+
+.option-list .option.is-picked {
+    border-color: var(--danger-line);
+    box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.option-list .option.is-picked.is-correct {
+    box-shadow: inset 3px 0 0 var(--ok);
+}
+
+.explanation {
+    margin: 10px 0 0;
+    padding: 10px 12px;
+    font-size: 14px;
+    color: #cdd7e9;
+    background: rgba(20, 28, 44, 0.45);
+    border-left: 3px solid var(--line);
+    border-radius: 0 6px 6px 0;
+}
+
+.answer-note {
+    margin: 10px 0 0;
+    font-size: 14px;
+}
+
+/* ---------- Result review: hero, tiles, tracker, chart ---------- */
+
+.result-hero {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 26px;
+    align-items: center;
+}
+
+.result-ring {
+    position: relative;
+    width: 164px;
+    height: 164px;
+    flex-shrink: 0;
+}
+
+.result-ring svg {
+    width: 100%;
+    height: 100%;
+    transform: rotate(-90deg);
+}
+
+.result-ring .track {
+    stroke: var(--line);
+}
+
+.result-ring .bar {
+    stroke: var(--brand);
+    transition: stroke-dashoffset 900ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* The same four bands the game uses (get_quiz_rating), so the two never disagree. */
+.result-ring.failed .bar { stroke: var(--danger); }
+.result-ring.passed .bar { stroke: var(--highlight); }
+.result-ring.good .bar { stroke: var(--brand); }
+.result-ring.excellent .bar { stroke: var(--ok); }
+
+.result-ring-label {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    align-content: center;
+    justify-items: center;
+    text-align: center;
+    gap: 2px;
+}
+
+.result-pct {
+    font-size: 34px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: -0.02em;
+}
+
+.result-frac {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.result-hero-body {
+    min-width: 0;
+}
+
+.result-verdict {
+    margin: 0 0 4px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+}
+
+.result-verdict.failed { color: var(--danger); }
+.result-verdict.passed { color: var(--highlight); }
+.result-verdict.good { color: var(--brand); }
+.result-verdict.excellent { color: var(--ok); }
+
+.result-hero-body h1 {
+    margin: 0 0 6px;
+}
+
+.result-hero-actions {
+    margin: 14px 0 0;
+}
+
+.result-hero-actions a {
+    text-decoration: none;
+}
+
+.result-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.result-stat {
+    display: grid;
+    gap: 2px;
+    padding: 14px 16px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    box-shadow: var(--shadow);
+    min-width: 0;
+}
+
+.result-stat-value {
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.result-stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.result-stat-note {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.result-stat-note.up {
+    color: var(--ok);
+}
+
+.result-stat-note.down {
+    color: var(--danger);
+}
+
+.question-tracker {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+.qdot {
+    display: grid;
+    place-content: center;
+    width: 40px;
+    height: 40px;
+    font-size: 14px;
+    font-weight: 700;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    text-decoration: none;
+    background: var(--field);
+    color: var(--muted);
+}
+
+.qdot-ok {
+    color: var(--ok);
+    background: var(--ok-bg);
+    border-color: var(--ok-line);
+}
+
+.qdot-part {
+    color: var(--highlight);
+    background: var(--warn-bg);
+    border-color: rgba(242, 184, 75, 0.45);
+}
+
+.qdot-miss {
+    color: var(--danger);
+    background: var(--danger-bg);
+    border-color: var(--danger-line);
+}
+
+.qdot-miss:hover {
+    filter: brightness(1.15);
+}
+
+/* `qdot` is sometimes a <button> (scroll target), so reset the UA styles. */
+button.qdot {
+    padding: 0;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+/* The chart is wide by nature; let it scroll rather than squash on a phone. */
+.chart-scroll {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin-top: 8px;
+}
+
+.chart {
+    display: block;
+    width: 100%;
+    min-width: 420px;
+    height: auto;
+}
+
+.chart text {
+    fill: var(--muted);
+    font-size: 11px;
+}
+
+.chart-grid {
+    stroke: var(--line);
+    stroke-dasharray: 3 4;
+}
+
+.chart-pass {
+    stroke: var(--ok);
+    stroke-dasharray: 6 5;
+    stroke-width: 1.5;
+    opacity: 0.7;
+}
+
+.chart-line {
+    fill: none;
+    stroke: var(--brand);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.chart-area {
+    fill: var(--brand);
+    opacity: 0.12;
+    stroke: none;
+}
+
+.chart-dot {
+    fill: var(--surface);
+    stroke: var(--brand);
+    stroke-width: 2;
+}
+
+.chart-dot.is-current {
+    fill: var(--brand);
+    stroke: var(--surface);
+    stroke-width: 3;
+}
+
+.chart-value {
+    font-size: 11px;
+    font-weight: 600;
+    fill: var(--muted);
+}
+
+.chart-value.is-current {
+    font-size: 13px;
+    font-weight: 700;
+    fill: var(--ink);
+}
+
+.chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-top: 8px;
+}
+
+.chart-legend i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+
+.swatch-line {
+    background: var(--brand);
+}
+
+.swatch-pass {
+    background: var(--ok);
+    opacity: 0.7;
+}
+
+@media (max-width: 760px) {
+    .result-hero {
+        grid-template-columns: minmax(0, 1fr);
+        justify-items: center;
+        text-align: center;
+    }
+
+    .result-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .result-ring .bar {
+        transition: none;
+    }
+}
+
+/* ---------- Landing page ---------- */
+
+/* The game's own font, used for headings and buttons on the landing page only.
+   Body copy stays in the system stack: a pixel face at 15px is hard to read. */
+@font-face {
+    font-family: "Tengoku";
+    src: url("./assets/Tengoku.ttf") format("truetype");
+    font-display: swap;
+}
+
+/* Landing palette = the game's menu theme (gold #D9A441 on brown #7B4E22),
+   scoped to .landing so the dashboards keep their teal action colour. */
+.landing {
+    --brand: #d9a441;
+    --brand-dark: #b5822c;
+    --brand-ink: #2b1a06;
+    --line: #6b4a22;
+    display: grid;
+    gap: 16px;
+    align-content: start;
+}
+
+/* Full-viewport game art, blurred and darkened like Blur.gdshader in the game
+   (blur 8, darkness 0.8), with a scrim so the copy stays readable. */
+body.is-landing {
+    background: #101724;
+}
+
+body.is-landing::before,
+body.is-landing::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+}
+
+body.is-landing::before {
+    inset: -32px;
+    background: url("./assets/hero.png") center / cover no-repeat;
+    filter: blur(4px) brightness(0.85) saturate(1.02);
+}
+
+/* Dark on the left where the copy sits, clearing towards the right so the art
+   stays visible — the game shows its background crisply behind the menu. */
+body.is-landing::after {
+    background:
+        linear-gradient(
+            100deg,
+            rgba(11, 16, 26, 0.95) 0%,
+            rgba(11, 16, 26, 0.86) 32%,
+            rgba(11, 16, 26, 0.42) 60%,
+            rgba(11, 16, 26, 0.18) 100%
+        ),
+        linear-gradient(180deg, rgba(11, 16, 26, 0.2), rgba(11, 16, 26, 0.5));
+}
+
+/* Portrait screens have no "right side" to keep clear, so dim evenly instead. */
+@media (max-width: 899px) {
+    body.is-landing::after {
+        background:
+            linear-gradient(180deg, rgba(11, 16, 26, 0.78) 0%, rgba(11, 16, 26, 0.88) 60%);
+    }
+}
+
+/* The game's menu is a left column of stacked buttons over the art, so the hero
+   is a single left-aligned column — no framed artwork panel. */
+.hero {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    max-width: 520px;
+    padding: 40px 0 24px;
+}
+
+@media (min-width: 900px) {
+    .hero {
+        min-height: 58vh;
+        padding: 56px 0 32px;
+    }
+}
+
+.landing h2,
+.landing h3,
+.landing .btn {
+    font-family: "Tengoku", var(--font);
+    letter-spacing: 0.02em;
+}
+
+.landing h2 {
+    font-weight: 400;
+}
+
+.eyebrow {
+    margin: 0 0 12px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.hero-logo {
+    display: block;
+    width: min(100%, 320px);
+    height: auto;
+    margin-bottom: 18px;
+    filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.45));
+}
+
+.lede {
+    margin: 0 0 22px;
+    max-width: 46ch;
+    font-size: 16px;
+    color: #dfe6f2;
+}
+
+/* Buttons follow the game: gold face, hard brown 2px border, a hard bottom edge
+   that collapses on press. */
+.hero-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: min(100%, 320px);
+}
+
+.hero-actions a {
+    text-decoration: none;
+}
+
+.landing .btn {
+    min-height: 50px;
+    padding: 10px 20px;
+    font-size: 17px;
+    font-weight: 400;
+    color: var(--brand-ink);
+    background: linear-gradient(180deg, #e4b558, #cf9a37);
+    border: 2px solid #7b4e22;
+    border-radius: 6px;
+    box-shadow: 0 3px 0 #7b4e22, 0 8px 18px rgba(0, 0, 0, 0.35);
+    text-shadow: 0 1px 0 rgba(255, 255, 255, 0.28);
+    transition: transform 120ms ease, filter 120ms ease, box-shadow 120ms ease;
+}
+
+.landing .btn:hover:not(:disabled) {
+    filter: brightness(1.07);
+    transform: translateY(-1px);
+}
+
+.landing .btn:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 #7b4e22, 0 3px 10px rgba(0, 0, 0, 0.35);
+}
+
+.landing .btn-ghost {
+    color: #f4dcae;
+    background: rgba(16, 23, 36, 0.62);
+    text-shadow: none;
+}
+
+.landing .btn-ghost:hover:not(:disabled) {
+    background: rgba(36, 28, 14, 0.8);
+    filter: none;
+}
+
+/* The header is the one shared element in the way of a full-bleed background, so
+   it goes translucent on the landing only. */
+body.is-landing .topbar {
+    background: rgba(16, 23, 36, 0.7);
+    backdrop-filter: blur(8px);
+    border-bottom-color: rgba(217, 164, 65, 0.24);
+}
+
+/* Cards float on the art like the game's own overlay panels. */
+.landing-panel {
+    background: rgba(16, 23, 36, 0.72);
+    border-color: rgba(217, 164, 65, 0.32);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.steps {
+    margin: 12px 0 0;
+    padding-left: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: 15px;
+}
+
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+}
+
+.feature h3 {
+    margin: 0 0 6px;
+    font-size: 17px;
+    font-weight: 400;
+}
+
+.feature p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .landing .btn {
+        transition: none;
+    }
+
+    .landing .btn:hover:not(:disabled),
+    .landing .btn:active:not(:disabled) {
+        transform: none;
+    }
+}
+
+/* ---------- Wide screens: teacher dashboard split ---------- */
+
+@media (min-width: 900px) {
+    .app {
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 18px;
+        padding-top: 24px;
+    }
+
+    .card {
+        padding: 22px 24px;
+    }
+
+    .page-with-nav {
+        grid-template-columns: 190px minmax(0, 1fr);
+        gap: 18px;
+    }
+
+    .tabs-nav {
+        flex-direction: column;
+        align-items: stretch;
+        gap: 4px;
+        position: sticky;
+        top: 84px;
+    }
+
+    .tabs-nav .tab {
+        text-align: left;
+        border-radius: 10px;
+        padding: 9px 12px;
+    }
+
+    .page-body {
+        grid-template-columns: repeat(12, minmax(0, 1fr));
+        gap: 18px;
+    }
+}
+
+/* ---------- Stat tiles on narrow screens ---------- */
+
+@media (max-width: 759px) {
+    .stat-tiles {
+        display: block;
+    }
+
+    .stat-tiles dt {
+        float: left;
+        clear: left;
+        width: 50%;
+        padding: 9px 0 9px 14px;
+        border-radius: 10px 0 0 10px;
+    }
+
+    .stat-tiles dd,
+    .stat-tiles dd:last-of-type {
+        margin: 0 0 5px;
+        padding: 9px 14px;
+        font-size: 15px;
+        font-weight: 700;
+        text-align: right;
+        border-radius: 0 10px 10px 0;
+        overflow: hidden;
+    }
+}
+
+@media (max-width: 720px) {
+    .hero {
+        grid-template-columns: 1fr;
+    }
+
+    .hero-art {
+        order: -1;
+    }
+}
+
+/* ---------- Phone: tables become stacked cards ----------
+   Labels come from data-l attributes set by the view templates, so this block
+   never has to know a column order. */
+@media (max-width: 640px) {
+    .topbar {
+        gap: 6px;
+    }
+
+    /* Six sections do not need three wrapped rows: scroll them instead. */
+    .tabs-nav {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+
+    .tabs-nav::-webkit-scrollbar {
+        display: none;
+    }
+
+    .tabs-nav .tab {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+
+    /* The username shares the top row with the brand and truncates, instead of
+       taking a whole third row: a sticky header three rows tall eats a fifth of a
+       phone. `min-width: 0` is what lets the ellipsis win over the flex basis. */
+    .who {
+        flex: 0 1 auto;
+        min-width: 0;
+        max-width: 45%;
+        padding: 0 4px;
+        font-size: 12px;
+    }
+
+    .brand span {
+        font-size: 14px;
+        white-space: nowrap;
+    }
+
+    .btn-ghost {
+        padding: 8px 12px;
+    }
+
+    .card {
+        padding: 16px;
+    }
+
+    .table-scroll {
+        border: 0;
+        overflow: visible;
+    }
+
+    .table thead {
+        display: none;
+    }
+
+    .table,
+    .table tbody,
+    .table tr,
+    .table td {
+        display: block;
+        width: 100%;
+    }
+
+    .table tr {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 8px 14px;
+        margin-bottom: 10px;
+        background: var(--surface);
+    }
+
+    .table td {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        text-align: right;
+        padding: 4px 0;
+        border: 0;
+    }
+
+    .table td::before {
+        content: attr(data-l);
+        color: var(--muted);
+        font-size: 13px;
+        text-align: left;
+        flex: none;
+    }
+
+    .table td:first-child {
+        font-weight: 700;
+        font-size: 16px;
+        text-align: left;
+        justify-content: flex-start;
+    }
+
+    .table td:first-child::before {
+        content: none;
+    }
+
+    .table td.row-actions {
+        display: flex;
+        justify-content: flex-start;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding-top: 8px;
+        margin-top: 4px;
+        border-top: 1px solid var(--line);
+    }
+
+    .table td.row-actions > * + * {
+        margin-left: 0;
+    }
+
+    .table td.row-actions::before {
+        content: none;
+    }
+}
+
+/* Below 380px the wordmark is the difference between a two-row header and a
+   three-row one, so the icon carries the brand by itself. The link keeps its
+   accessible name through `aria-label` in index.html. */
+@media (max-width: 389px) {
+    .brand span {
+        display: none;
+    }
+}
+
+@media (max-width: 480px) {
+    .card {
+        padding: 16px;
+    }
+}
+
+/* ---------- Report on a phone (screen only) -----------------------------
+ *
+ * Six columns cannot fit 320–390px, and the table's min-content width (452px)
+ * used to push straight out of the sheet and give the whole page a horizontal
+ * scrollbar. On screen the table therefore becomes one card per row, reusing the
+ * `data-l` labels the builder already writes; the first cell is the heading.
+ *
+ * Scoped to `screen` so the printed sheet always stays a real table.
+ */
+@media screen and (max-width: 640px) {
+    .report-sheet {
+        padding: 20px 18px;
+        font-size: 13px;
+    }
+
+    .report-head {
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .report-stamp {
+        text-align: left;
+        white-space: normal;
+    }
+
+    .report-subject {
+        font-size: 15px;
+    }
+
+    .report-title {
+        font-size: 19px;
+    }
+
+    .report-tiles {
+        grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+        gap: 6px;
+    }
+
+    .report-tile {
+        padding: 7px 8px;
+    }
+
+    .report-table {
+        display: block;
+    }
+
+    .report-table thead {
+        display: none;
+    }
+
+    .report-table tbody,
+    .report-table tr {
+        display: block;
+    }
+
+    .report-table tr {
+        border: 1px solid var(--paper-line);
+        border-radius: 8px;
+        padding: 9px 12px;
+        margin-bottom: 8px;
+        background: var(--paper);
+    }
+
+    .report-table tr:nth-child(even) {
+        background: var(--paper-tint);
+    }
+
+    .report-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        text-align: right;
+        padding: 3px 0;
+        border: 0;
+    }
+
+    .report-table td::before {
+        content: attr(data-l);
+        flex: none;
+        text-align: left;
+        font-size: 12px;
+        color: var(--paper-muted);
+    }
+
+    .report-table td:first-child {
+        display: block;
+        font-size: 15px;
+        padding-bottom: 6px;
+        text-align: left;
+    }
+
+    .report-table td:first-child::before {
+        content: none;
+    }
+
+    .report-bar-cell {
+        width: auto;
+        white-space: nowrap;
+    }
+
+    .report-stamp-cell {
+        width: auto;
+        white-space: normal;
+    }
+
+    .report-dist {
+        max-width: none;
+    }
+}
+
+/* ---------- Printable reports -------------------------------------------
+ *
+ * A report is a sheet of paper, so it keeps its own light palette instead of
+ * inheriting the dark theme: printing a dark page wastes ink and turns to mud
+ * when "Background graphics" is off. Screen and paper are therefore identical,
+ * which also makes the page an honest preview.
+ */
+
+.report-page {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: stretch;
+}
+
+.report-page .back-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    margin: 0;
+}
+
+.report-sheet {
+    --paper: #ffffff;
+    --paper-ink: #152030;
+    --paper-muted: #5c6b7e;
+    --paper-line: #d5dde7;
+    --paper-tint: #f4f7fb;
+    --paper-brand: #0d7f6d;
+
+    background: var(--paper);
+    color: var(--paper-ink);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    width: 100%;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 28px 30px;
+    font-size: 13.5px;
+    line-height: 1.5;
+    /* Names and quiz titles come from users and may be one long unbroken token
+       (a 24-character username is legal), which would otherwise push the whole
+       page sideways on a phone. */
+    overflow-wrap: anywhere;
+}
+
+.report-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 10px;
+    border-bottom: 2px solid var(--paper-brand);
+}
+
+.report-brand {
+    margin: 0 0 2px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--paper-brand);
+}
+
+.report-title {
+    margin: 0;
+    font-size: 21px;
+    line-height: 1.2;
+    color: var(--paper-ink);
+}
+
+.report-stamp {
+    margin: 0;
+    font-size: 11.5px;
+    color: var(--paper-muted);
+    text-align: right;
+    white-space: nowrap;
+}
+
+.report-subject {
+    margin: 14px 0 0;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+.report-sub {
+    font-weight: 400;
+    color: var(--paper-muted);
+}
+
+.report-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 8px;
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.report-tile {
+    border: 1px solid var(--paper-line);
+    border-radius: 6px;
+    background: var(--paper-tint);
+    padding: 8px 10px;
+    display: grid;
+    gap: 1px;
+}
+
+.report-tile-value {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.15;
+}
+
+.report-tile-label {
+    font-size: 11px;
+    color: var(--paper-muted);
+}
+
+.report-block {
+    margin-top: 20px;
+}
+
+.report-block h2 {
+    margin: 0 0 8px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--paper-muted);
+}
+
+.report-table,
+.report-dist {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+
+.report-table th,
+.report-dist th {
+    text-align: left;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--paper-muted);
+    padding: 0 8px 6px;
+    border-bottom: 1px solid var(--paper-line);
+}
+
+.report-table td,
+.report-dist td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--paper-line);
+    vertical-align: middle;
+}
+
+.report-table tbody tr:nth-child(even) {
+    background: var(--paper-tint);
+}
+
+.report-quiz,
+.report-student {
+    font-weight: 600;
+}
+
+.report-stamp-cell {
+    color: var(--paper-muted);
+    white-space: nowrap;
+}
+
+.report-bar-cell {
+    width: 96px;
+    white-space: nowrap;
+}
+
+.report-bar {
+    display: inline-block;
+    width: 58px;
+    height: 7px;
+    border-radius: 4px;
+    background: var(--paper-line);
+    overflow: hidden;
+    vertical-align: middle;
+}
+
+.report-bar-fill {
+    display: block;
+    height: 100%;
+    background: var(--paper-brand);
+}
+
+.report-bar-fill.is-excellent {
+    background: #0d7f6d;
+}
+
+.report-bar-fill.is-good {
+    background: #3f8f3f;
+}
+
+.report-bar-fill.is-passed {
+    background: #c08a1e;
+}
+
+.report-bar-fill.is-failed {
+    background: #b0473f;
+}
+
+.report-bar-value {
+    margin-left: 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-grade {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    border: 1px solid transparent;
+}
+
+.report-grade.is-excellent {
+    color: #0a5f52;
+    background: #ddf3ee;
+    border-color: #b9e5db;
+}
+
+.report-grade.is-good {
+    color: #2f6b2f;
+    background: #e6f4e6;
+    border-color: #c6e3c6;
+}
+
+.report-grade.is-passed {
+    color: #7a5610;
+    background: #fbf0d8;
+    border-color: #eeddb4;
+}
+
+.report-grade.is-failed {
+    color: #8a342d;
+    background: #fbe6e4;
+    border-color: #f0cdc9;
+}
+
+.report-dist {
+    max-width: 420px;
+}
+
+.report-dist-label {
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 12px;
+    color: var(--paper-ink);
+    padding-left: 0;
+    white-space: nowrap;
+}
+
+.report-dist-bar {
+    width: 100%;
+}
+
+.report-dist-bar .report-bar {
+    width: 100%;
+}
+
+.report-dist-count {
+    width: 34px;
+    text-align: right;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.report-empty {
+    margin: 20px 0 0;
+    padding: 12px 14px;
+    border: 1px dashed var(--paper-line);
+    border-radius: 6px;
+    color: var(--paper-muted);
+}
+
+.report-note {
+    margin: 18px 0 0;
+    font-size: 11.5px;
+    color: var(--paper-muted);
+}
+
+.report-foot {
+    margin-top: 22px;
+    padding-top: 8px;
+    border-top: 1px solid var(--paper-line);
+    font-size: 10.5px;
+    color: var(--paper-muted);
+}
+
+/* ---------- Story progress (#/progress) ---------- */
+
+.progress-list {
+    display: grid;
+    gap: 14px;
+    margin-top: 18px;
+}
+
+.progress-chapter {
+    padding: 18px 20px;
+}
+
+.progress-chapter.is-highlighted {
+    border-color: var(--highlight);
+    box-shadow: 0 0 0 2px var(--tint), var(--shadow);
+}
+
+.progress-chapter-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.progress-chapter-head h2 {
+    margin: 0;
+    font-size: 16px;
+}
+
+/* The report bar is a fixed 58px chip by default; here it spans the card. The
+   colours are re-stated inside this scope because `.report-bar` /
+   `.report-bar-fill` use the print palette (--paper-line / --paper-brand), which
+   only exists inside a report sheet — outside one they render transparent. */
+.progress-chapter-bar {
+    display: block;
+    width: 100%;
+    height: 9px;
+    margin: 10px 0 6px;
+    background: var(--field);
+    border: 1px solid var(--line);
+}
+
+.progress-chapter-bar .report-bar-fill {
+    background: var(--brand);
+}
+
+.progress-chapter-bar .report-bar-fill.is-excellent {
+    background: #2ec6a4;
+}
+
+.progress-chapter-pct {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink);
+}
+
+.progress-chapter .muted.small {
+    margin: 6px 0 0;
+}
+
+@media (max-width: 640px) {
+    .progress-chapter-head {
+        align-items: flex-start;
+    }
+}
+
+@media print {
+    @page {
+        size: A4;
+        margin: 14mm;
+    }
+
+    /* `color-scheme: dark` on :root makes the browser paint the *page canvas*
+       — including the margin area — with its dark base colour, so the PDF comes
+       out with a black border around the content. Print is always paper. */
+    :root,
+    html {
+        color-scheme: light only;
+    }
+
+    /* Keep the grade colours and bars; without this the browser drops them. */
+    * {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    html,
+    body {
+        background: #fff !important;
+        background-image: none !important;
+    }
+
+    .topbar,
+    .footer,
+    .no-print {
+        display: none !important;
+    }
+
+    .app {
+        max-width: none;
+        padding: 0;
+        margin: 0;
+        gap: 0;
+    }
+
+    .report-sheet {
+        box-shadow: none;
+        border-radius: 0;
+        max-width: none;
+        /* The screen padding is kept on purpose: `@page` supplies the paper margin,
+           and this is what still keeps text off the edge when the print dialog is
+           set to "Margins: None". */
+    }
+
+    .report-head {
+        flex-direction: row;
+        align-items: flex-start;
+    }
+
+    /* A fixed layout means the table fits whatever width the paper gives it, which
+       is what stops a phone-sized print from running off the page. */
+    .report-table {
+        table-layout: fixed;
+    }
+
+    .report-table th:nth-child(1),
+    .report-table td:nth-child(1) {
+        width: 29%;
+    }
+
+    .report-table th:nth-child(2),
+    .report-table td:nth-child(2) {
+        width: 13%;
+    }
+
+    .report-table th:nth-child(3),
+    .report-table td:nth-child(3) {
+        width: 19%;
+    }
+
+    .report-table th:nth-child(4),
+    .report-table td:nth-child(4) {
+        width: 10%;
+    }
+
+    .report-table th:nth-child(5),
+    .report-table td:nth-child(5) {
+        width: 14%;
+    }
+
+    .report-table th:nth-child(6),
+    .report-table td:nth-child(6) {
+        width: 15%;
+    }
+
+    /* Values may break anywhere so a long name cannot widen its column, but
+       headers must stay on one line — mid-word breaks look like a typo. */
+    .report-table td {
+        overflow-wrap: anywhere;
+    }
+
+    .report-table th {
+        overflow-wrap: normal;
+        hyphens: none;
+    }
+
+    .report-grade {
+        font-size: 10.5px;
+        padding: 1px 6px;
+    }
+
+    .report-stamp-cell {
+        white-space: normal;
+    }
+
+    .report-table thead {
+        display: table-header-group;
+    }
+
+    .report-table tr,
+    .report-dist tr,
+    .report-block {
+        break-inside: avoid;
+    }
+
+    a {
+        color: inherit;
+        text-decoration: none;
+    }
+}

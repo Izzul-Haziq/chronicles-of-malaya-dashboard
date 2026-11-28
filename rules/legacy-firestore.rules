@@ -1,0 +1,71 @@
+// ---------------------------------------------------------------------------
+// SNAPSHOT of the rules that were live in the Firebase Console before the
+// Phase E hardening (taken from PROJECT_CONTEXT.md §4, which documents them as
+// the live state).
+//
+// KEEP THIS FILE. It is the rollback target: to revert, copy this content over
+// ../firestore.rules and run `firebase deploy --only firestore:rules`.
+//
+// Known holes in this version (this is why Phase E exists):
+//   * any signed-in user can write their own doc, including Role and Admin
+//   * therefore a student can self-promote to teacher (or admin, once it exists)
+//   * no invite mechanism for teacher onboarding
+// ---------------------------------------------------------------------------
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /users/{userId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        ('TeacherID' in resource.data && request.auth.uid in resource.data.TeacherID)
+      );
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /quizzes/{quizId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+                    && request.resource.data.teacherId == request.auth.uid;
+      allow update: if request.auth != null
+                    && resource.data.teacherId == request.auth.uid
+                    && request.resource.data.teacherId == resource.data.teacherId;
+      allow delete: if request.auth != null
+                    && resource.data.teacherId == request.auth.uid;
+
+      match /questions/{questionId} {
+        allow read: if request.auth != null;
+        allow write: if request.auth != null
+                     && get(/databases/$(database)/documents/quizzes/$(quizId)).data.teacherId == request.auth.uid;
+      }
+    }
+
+    match /results/{resultId} {
+      allow create: if request.auth != null
+                    && request.resource.data.studentId == request.auth.uid
+                    && request.resource.data.teacherId ==
+                       get(/databases/$(database)/documents/quizzes/$(request.resource.data.quizId)).data.teacherId;
+      allow read: if request.auth != null
+                  && (resource.data.studentId == request.auth.uid
+                      || resource.data.teacherId == request.auth.uid);
+      allow update: if request.auth != null
+                    && ((resource.data.studentId == request.auth.uid
+                         && request.resource.data.score == resource.data.score)
+                        || resource.data.teacherId == request.auth.uid);
+      allow delete: if request.auth != null
+                    && resource.data.teacherId == request.auth.uid;
+    }
+
+    match /joinCodes/{code} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null
+                    && code.matches('^[A-HJ-NP-Z2-9]{7}$')
+                    && request.resource.data.keys().hasOnly(['teacherId'])
+                    && request.resource.data.teacherId == request.auth.uid;
+      allow update: if false;
+      allow delete: if request.auth != null
+                    && resource.data.teacherId == request.auth.uid;
+    }
+  }
+}
