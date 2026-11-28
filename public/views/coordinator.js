@@ -210,7 +210,13 @@ export function mount(root, ctx) {
         const rows = state.reports
             .map((report) => {
                 const student = String(state.usersById.get(report.studentId)?.Username ?? "unknown");
-                const quizName = String(report.quizNameSnapshot ?? "").trim() || "(deleted quiz)";
+                // Prefer the quiz as it exists now; the snapshot is only a fallback
+                // (the game sends it empty rather than paying for a second read).
+                const quiz = state.quizzes.find((entry) => entry.id === report.quizId);
+                const quizName =
+                    String(quiz?.name ?? "").trim() ||
+                    String(report.quizNameSnapshot ?? "").trim() ||
+                    "(deleted quiz)";
                 return `
                     <tr>
                         <td>${escapeHtml(student)}</td>
