@@ -1,4 +1,4 @@
-// Firestore security-rules tests (Phase E).
+// Firestore security-rules tests (Phase F: four account types).
 //
 // Run from the project root:
 //   firebase emulators:exec --project demo-com-rules --only firestore "node tests/rules.test.mjs"
@@ -52,6 +52,11 @@ const TEACHER = "uid_teacher";
 const OTHER_TEACHER = "uid_teacher2";
 const STUDENT = "uid_student";
 const OUTSIDER = "uid_outsider";
+// Role 2 is the academic coordinator: content oversight, no account powers.
+const COORDINATOR = "uid_coordinator";
+// Dedicated target for role-change tests, so no ambient fixture silently changes
+// role half-way through the run (a Role-2 mutation used to do exactly that).
+const ROLE_TARGET = "uid_role_target";
 
 // Class-membership fixtures: leaving a class must not cost a teacher the
 // usernames behind results they already hold.
@@ -73,6 +78,8 @@ async function seed() {
         await user(OTHER_TEACHER, { Username: "Other", Email: "other@test.com", Role: 1, TeacherCode: "AAAAAAA" });
         await user(STUDENT, { Username: "testOne", Email: "student@test.com", Role: 0, TeacherID: [TEACHER] });
         await user(OUTSIDER, { Username: "outsider", Email: "outsider@test.com", Role: 0, TeacherID: [] });
+        await user(COORDINATOR, { Username: "Coordinator", Email: "coord@test.com", Role: 2 });
+        await user(ROLE_TARGET, { Username: "roleTarget", Email: "target@test.com", Role: 0, TeacherID: [] });
         await user(CLASS_STUDENT, {
             Username: "classStudent",
             Email: "class@test.com",
@@ -138,6 +145,13 @@ async function seed() {
 
         await setDoc(doc(db, "quizzes", "quiz_own"), { teacherId: TEACHER, name: "Own quiz" });
         await setDoc(doc(db, "quizzes", "quiz_other"), { teacherId: OTHER_TEACHER, name: "Other quiz" });
+        // Review fixtures: a draft owned by TEACHER, invisible until approved.
+        await setDoc(doc(db, "quizzes", "quiz_rev"), {
+            teacherId: TEACHER,
+            name: "Review me",
+            visible: false,
+            review: { status: "draft" }
+        });
         await setDoc(doc(db, "quizzes", "quiz_own", "questions", "q1"), { order: 1, question: "?" });
 
         await setDoc(doc(db, "results", "res_student"), {
@@ -145,6 +159,16 @@ async function seed() {
             teacherId: TEACHER,
             studentId: STUDENT,
             score: 7,
+            total: 10
+        });
+
+        // A second attempt, so the report tests never depend on a document an
+        // earlier test already claimed.
+        await setDoc(doc(db, "results", "res_second"), {
+            quizId: "quiz_own",
+            teacherId: TEACHER,
+            studentId: STUDENT,
+            score: 5,
             total: 10
         });
 
@@ -183,6 +207,7 @@ function as(uid, { email = `${uid}@test.com`, verified = true } = {}) {
 const admin = () => as(ADMIN);
 const teacher = () => as(TEACHER);
 const student = () => as(STUDENT);
+const coordinator = () => as(COORDINATOR);
 
 /** create users/{uid} as a teacher + bind the invite, in one atomic batch. */
 function teacherSignupBatch(db, { uid, code, email }) {
@@ -244,14 +269,28 @@ await test("teacher cannot change another user's role", async () => {
     await assertFails(updateDoc(doc(teacher(), "users", OUTSIDER), { Role: 1 }));
 });
 
-await test("admin can change a user's role (approval)", async () => {
-    await assertSucceeds(updateDoc(doc(admin(), "users", OUTSIDER), { Role: 2 }));
+await test("coordinator cannot change anyone's role", async () => {
+    await assertFails(updateDoc(doc(coordinator(), "users", ROLE_TARGET), { Role: 1 }));
+});
+
+await test("coordinator cannot touch their own Role", async () => {
+    await assertFails(updateDoc(doc(coordinator(), "users", COORDINATOR), { Role: 3 }));
+});
+
+await test("admin can set coordinator and admin roles", async () => {
+    await assertSucceeds(updateDoc(doc(admin(), "users", ROLE_TARGET), { Role: 2 }));
+    await assertSucceeds(updateDoc(doc(admin(), "users", ROLE_TARGET), { Role: 3 }));
+    await assertSucceeds(updateDoc(doc(admin(), "users", ROLE_TARGET), { Role: 0 }));
 });
 
 // --------------------------------------------------------------- user reads ---
 
 await test("admin can read any user", async () => {
     await assertSucceeds(getDoc(doc(admin(), "users", OUTSIDER)));
+});
+
+await test("coordinator can read any user", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "users", OUTSIDER)));
 });
 
 await test("teacher can read a student in their roster", async () => {
@@ -345,10 +384,36 @@ await test("student signup (Role 0) still works without an invite", async () => 
     );
 });
 
-await test("pending profile (Role 2) is allowed for repair", async () => {
+// Role 2 is the coordinator now, so this self-create path must be closed: it
+// was the "pending profile" escape hatch under the old numbering and would be a
+// self-promotion to content oversight under the new one.
+await test("a user cannot create themselves a coordinator (Role 2) profile", async () => {
     const db = as("uid_pend1", { email: "pend1@test.com" });
-    await assertSucceeds(
+    await assertFails(
         setDoc(doc(db, "users", "uid_pend1"), { Username: "Pending", Email: "pend1@test.com", Role: 2 })
+    );
+});
+
+await test("a user cannot create themselves an admin (Role 3) profile", async () => {
+    const db = as("uid_pend2", { email: "pend2@test.com" });
+    await assertFails(
+        setDoc(doc(db, "users", "uid_pend2"), { Username: "Pending2", Email: "pend2@test.com", Role: 3 })
+    );
+});
+
+// Pending is the absence of a usable Role, so it can no longer be self-created
+// either — only a profile an admin or the console writes can end up there.
+await test("a profile with no Role cannot be self-created", async () => {
+    const db = as("uid_pend3", { email: "pend3@test.com" });
+    await assertFails(
+        setDoc(doc(db, "users", "uid_pend3"), { Username: "NoRole", Email: "pend3@test.com" })
+    );
+});
+
+await test("a profile with a Role 2 profile cannot be smuggled from another role value", async () => {
+    const db = as("uid_pend4", { email: "pend4@test.com" });
+    await assertFails(
+        setDoc(doc(db, "users", "uid_pend4"), { Username: "Cheat", Email: "pend4@test.com", Role: 0, Admin: true })
     );
 });
 
@@ -481,7 +546,12 @@ await test("student cannot delete an invite", async () => {
 
 await test("teacher creates a quiz under their own id", async () => {
     await assertSucceeds(
-        setDoc(doc(teacher(), "quizzes", "quiz_new"), { teacherId: TEACHER, name: "New" })
+        setDoc(doc(teacher(), "quizzes", "quiz_new"), {
+            teacherId: TEACHER,
+            name: "New",
+            visible: false,
+            review: { status: "draft" }
+        })
     );
 });
 
@@ -499,8 +569,12 @@ await test("teacher cannot edit another teacher's quiz", async () => {
     await assertFails(updateDoc(doc(teacher(), "quizzes", "quiz_other"), { name: "Hijacked" }));
 });
 
-await test("admin can edit any quiz", async () => {
-    await assertSucceeds(updateDoc(doc(admin(), "quizzes", "quiz_other"), { name: "Curated" }));
+await test("coordinator can edit any quiz", async () => {
+    await assertSucceeds(updateDoc(doc(coordinator(), "quizzes", "quiz_other"), { name: "Curated" }));
+});
+
+await test("admin cannot edit a quiz (accounts only)", async () => {
+    await assertFails(updateDoc(doc(admin(), "quizzes", "quiz_other"), { name: "Hijacked" }));
 });
 
 await test("teacher can write questions in their own quiz", async () => {
@@ -515,9 +589,15 @@ await test("teacher cannot write questions in another teacher's quiz", async () 
     );
 });
 
-await test("admin can write questions anywhere", async () => {
+await test("coordinator can write questions anywhere", async () => {
     await assertSucceeds(
-        setDoc(doc(admin(), "quizzes", "quiz_other", "questions", "qadm"), { order: 3, question: "admin" })
+        setDoc(doc(coordinator(), "quizzes", "quiz_other", "questions", "qadm"), { order: 3, question: "curated" })
+    );
+});
+
+await test("admin cannot write questions", async () => {
+    await assertFails(
+        setDoc(doc(admin(), "quizzes", "quiz_other", "questions", "qadm2"), { order: 4, question: "no" })
     );
 });
 
@@ -545,18 +625,180 @@ await test("teacher cannot create a quiz that is already official", async () => 
     );
 });
 
-await test("teacher can still create a normal quiz", async () => {
+await test("teacher can create a quiz as an invisible draft", async () => {
     await assertSucceeds(
-        setDoc(doc(teacher(), "quizzes", "quiz_plain"), { teacherId: TEACHER, name: "Plain" })
+        setDoc(doc(teacher(), "quizzes", "quiz_plain"), {
+            teacherId: TEACHER,
+            name: "Plain",
+            visible: false,
+            review: { status: "draft" }
+        })
     );
 });
 
-await test("admin can mark any quiz official", async () => {
-    await assertSucceeds(updateDoc(doc(admin(), "quizzes", "quiz_own"), { official: true, officialOrder: 1 }));
+await test("teacher cannot create a quiz that skips review", async () => {
+    await assertFails(
+        setDoc(doc(teacher(), "quizzes", "quiz_norev"), {
+            teacherId: TEACHER,
+            name: "No review",
+            visible: true
+        })
+    );
+});
+
+await test("teacher cannot create a visible draft", async () => {
+    await assertFails(
+        setDoc(doc(teacher(), "quizzes", "quiz_visdraft"), {
+            teacherId: TEACHER,
+            name: "Visible draft",
+            visible: true,
+            review: { status: "draft" }
+        })
+    );
+});
+
+await test("coordinator can mark any quiz official", async () => {
+    await assertSucceeds(updateDoc(doc(coordinator(), "quizzes", "quiz_own"), { official: true, officialOrder: 1 }));
+});
+
+await test("admin cannot mark a quiz official", async () => {
+    await assertFails(updateDoc(doc(admin(), "quizzes", "quiz_other"), { official: true }));
 });
 
 await test("every signed-in user can read an official quiz", async () => {
     await assertSucceeds(getDoc(doc(as(OUTSIDER), "quizzes", "quiz_own")));
+});
+
+// -------------------------------------------------------------- quiz review ---
+// Draft -> pending -> approved, one way; the coordinator owns the approval and
+// visibility follows it. A legacy quiz with no review map counts as approved.
+
+await test("teacher can submit their draft for review", async () => {
+    await assertSucceeds(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "pending" } })
+    );
+});
+
+await test("teacher cannot approve their own quiz", async () => {
+    await assertFails(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "approved" } })
+    );
+});
+
+await test("teacher cannot publish a quiz that is only pending", async () => {
+    await assertFails(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { visible: true }));
+});
+
+await test("coordinator can approve and publish a submitted quiz", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizzes", "quiz_rev"), {
+            review: { status: "approved" },
+            visible: true
+        })
+    );
+});
+
+await test("a teacher's edit keeps an approved quiz approved", async () => {
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { name: "Renamed after review" }));
+});
+
+await test("a teacher can still hide an approved quiz", async () => {
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { visible: false }));
+});
+
+await test("coordinator can reject a quiz, and the teacher can resubmit it", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizzes", "quiz_rev"), {
+            review: { status: "rejected" },
+            visible: false
+        })
+    );
+    await assertSucceeds(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), { review: { status: "pending" } })
+    );
+});
+
+await test("teacher cannot move a pending quiz straight to approved", async () => {
+    await assertFails(
+        updateDoc(doc(teacher(), "quizzes", "quiz_rev"), {
+            review: { status: "approved" },
+            visible: true
+        })
+    );
+});
+
+await test("a legacy quiz with no review map still behaves as approved", async () => {
+    // quiz_own was seeded before this flow existed: no `review`, no `visible`.
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: false }));
+    await assertSucceeds(updateDoc(doc(teacher(), "quizzes", "quiz_own"), { visible: true }));
+});
+
+// -------------------------------------------------------------- quiz reports ---
+// A student flags an attempt; the document id is the result id, so one attempt
+// can be reported once and the coordinator can trace it back to real answers.
+
+const reportPayload = (overrides = {}) => ({
+    quizId: "quiz_own",
+    teacherId: TEACHER,
+    studentId: STUDENT,
+    quizNameSnapshot: "Quiz own",
+    reason: "wrong_subject",
+    note: "This is a maths quiz",
+    createdAt: Timestamp.fromMillis(Date.now()),
+    status: "open",
+    ...overrides
+});
+
+await test("a student can report their own attempt", async () => {
+    await assertSucceeds(setDoc(doc(student(), "quizReports", "res_student"), reportPayload()));
+});
+
+await test("one report per attempt: a second write is refused", async () => {
+    await assertFails(setDoc(doc(student(), "quizReports", "res_student"), reportPayload()));
+});
+
+await test("a student cannot report an attempt that is not theirs", async () => {
+    await assertFails(
+        setDoc(doc(as(OUTSIDER), "quizReports", "res_second"), reportPayload({ studentId: OUTSIDER }))
+    );
+});
+
+await test("a report cannot point at a result that does not exist", async () => {
+    await assertFails(setDoc(doc(student(), "quizReports", "res_ghost"), reportPayload()));
+});
+
+await test("a report rejects an unknown reason", async () => {
+    await assertFails(
+        setDoc(doc(student(), "quizReports", "res_second"), reportPayload({ reason: "i_dont_like_it" }))
+    );
+});
+
+await test("a report rejects unexpected fields", async () => {
+    await assertFails(
+        setDoc(doc(student(), "quizReports", "res_second"), reportPayload({ score: 99 }))
+    );
+});
+
+await test("a student cannot change the status of their own report", async () => {
+    await assertFails(updateDoc(doc(student(), "quizReports", "res_student"), { status: "dismissed" }));
+});
+
+await test("coordinator can read the report queue", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "quizReports", "res_student")));
+});
+
+await test("teacher cannot read reports", async () => {
+    await assertFails(getDoc(doc(teacher(), "quizReports", "res_student")));
+});
+
+await test("admin cannot read reports (accounts only)", async () => {
+    await assertFails(getDoc(doc(admin(), "quizReports", "res_student")));
+});
+
+await test("coordinator can dismiss a report", async () => {
+    await assertSucceeds(
+        updateDoc(doc(coordinator(), "quizReports", "res_student"), { status: "dismissed" })
+    );
 });
 
 // -------------------------------------------------------------------- results ---
@@ -581,8 +823,12 @@ await test("teacher can read results for their class", async () => {
     await assertSucceeds(getDoc(doc(teacher(), "results", "res_student")));
 });
 
-await test("admin can read any result", async () => {
-    await assertSucceeds(getDoc(doc(admin(), "results", "res_student")));
+await test("coordinator can read any result", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "results", "res_student")));
+});
+
+await test("admin cannot read results (accounts only)", async () => {
+    await assertFails(getDoc(doc(admin(), "results", "res_student")));
 });
 
 await test("student cannot change their own score", async () => {
@@ -642,8 +888,12 @@ await test("teacher can read a snapshot for their class", async () => {
     await assertSucceeds(getDoc(doc(teacher(), "resultDetails", "res_student")));
 });
 
-await test("admin can read any snapshot", async () => {
-    await assertSucceeds(getDoc(doc(admin(), "resultDetails", "res_student")));
+await test("coordinator can read any snapshot", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "resultDetails", "res_student")));
+});
+
+await test("admin cannot read snapshots (accounts only)", async () => {
+    await assertFails(getDoc(doc(admin(), "resultDetails", "res_student")));
 });
 
 await test("snapshots cannot be rewritten", async () => {
@@ -796,8 +1046,12 @@ await test("teacher cannot hide another teacher's quiz", async () => {
     await assertFails(updateDoc(doc(teacher(), "quizzes", "quiz_other"), { visible: false }));
 });
 
-await test("admin can hide any quiz", async () => {
-    await assertSucceeds(updateDoc(doc(admin(), "quizzes", "quiz_other"), { visible: false }));
+await test("coordinator can hide any quiz (kill switch)", async () => {
+    await assertSucceeds(updateDoc(doc(coordinator(), "quizzes", "quiz_other"), { visible: false }));
+});
+
+await test("admin cannot hide a quiz (accounts only)", async () => {
+    await assertFails(updateDoc(doc(admin(), "quizzes", "quiz_own"), { visible: false }));
 });
 
 // ---------------------------------------------------------------- progress ---
@@ -849,8 +1103,12 @@ await test("another teacher cannot read that student's progress", async () => {
     await assertFails(getDoc(doc(as(OTHER_TEACHER), "progress", PROGRESS_STUDENT)));
 });
 
-await test("admin can read any student's progress", async () => {
-    await assertSucceeds(getDoc(doc(admin(), "progress", PROGRESS_STUDENT)));
+await test("coordinator can read any student's progress", async () => {
+    await assertSucceeds(getDoc(doc(coordinator(), "progress", PROGRESS_STUDENT)));
+});
+
+await test("admin cannot read progress (accounts only)", async () => {
+    await assertFails(getDoc(doc(admin(), "progress", PROGRESS_STUDENT)));
 });
 
 await test("teacher cannot write a student's progress", async () => {
@@ -875,8 +1133,12 @@ await test("student cannot delete their progress", async () => {
     await assertFails(deleteDoc(doc(as(PROGRESS_STUDENT), "progress", PROGRESS_STUDENT)));
 });
 
-await test("admin can delete a student's progress", async () => {
-    await assertSucceeds(deleteDoc(doc(admin(), "progress", PROGRESS_STUDENT)));
+await test("admin cannot delete a student's progress (accounts only)", async () => {
+    await assertFails(deleteDoc(doc(admin(), "progress", PROGRESS_STUDENT)));
+});
+
+await test("coordinator can delete a student's progress", async () => {
+    await assertSucceeds(deleteDoc(doc(coordinator(), "progress", PROGRESS_STUDENT)));
 });
 
 // --------------------------------------------------------------- appConfig ---

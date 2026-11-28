@@ -1,18 +1,24 @@
 rules_version = '2';
 
 // ---------------------------------------------------------------------------
-// Chronicles of Malaya — Firestore rules (Phase E)
+// Chronicles of Malaya — Firestore rules (Phase F: four account types)
 //
-// Changes from the pre-Phase-E rules (see rules/legacy-firestore.rules):
-//   1. A user can no longer write Role / Admin / InviteCode on their own doc.
-//      Before, any signed-in user could self-promote to teacher (or admin).
-//   2. Admin is a boolean flag (`Admin: true`), not a Role value, because the
-//      Godot client only understands Role 0/1/2.
-//   3. Teacher accounts (Role 1) can only be created by redeeming an invite
-//      that is bound to the same uid in the same atomic batch, unexpired,
-//      optionally email-locked, and only with a verified email.
-//   4. Admins may read every user and every result, and may write anywhere
-//      they need to (support / moderation).
+// Role IS the account type, and only the account type:
+//   0 Student · 1 Teacher · 2 Coordinator · 3 Admin
+//
+// Anything else (missing, null, unknown) means "no usable role" — the pending /
+// needs-repair state. It deliberately has no value of its own any more, so a
+// broken profile can never be mistaken for a real role.
+//
+// Division of responsibility:
+//   1. Coordinators own content: approve/reject/flag quizzes, set `official`,
+//      edit or delete any quiz, read and delete any result or progress.
+//   2. Admins own accounts only: users, invites, the app-update document. They
+//      have no read or write access to quizzes, questions, results or progress.
+//   3. Teachers keep their own quizzes, their class code and their roster.
+//   4. A user still cannot write Role / Admin / InviteCode on their own doc.
+//   5. Teacher accounts (Role 1) are still created only by redeeming an invite
+//      bound to the same uid in the same atomic batch.
 //
 // Notes on style: conditions are split into separate `allow` statements
 // instead of one big `||` chain. Rule expressions that touch missing
@@ -20,7 +26,11 @@ rules_version = '2';
 // statements separate means a failing write path can never poison a valid one
 // (e.g. a student creating Role 0 must not be affected by invite lookups).
 //
-// Cost note: isAdmin() costs one document read per guarded operation.
+// Cost note: every role helper reads users/{uid}. Firestore caches get() within
+// a single request, so a rule calling three helpers still pays one read.
+//
+// Transitional: isAdmin() also honours the legacy `Admin: true` flag until the
+// existing admin documents carry Role 3. Phase 6 removes that branch.
 // ---------------------------------------------------------------------------
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -50,10 +60,52 @@ service cloud.firestore {
       return /databases/$(database)/documents/results/$(resultId);
     }
 
-    function isAdmin() {
-      return signedIn()
-          && exists(userPath(request.auth.uid))
+    // Role values: 0 student, 1 teacher, 2 coordinator, 3 admin.
+    // A missing or unknown value means "no usable role" (pending / repair).
+    //
+    // Written with exists() + && rather than a ternary: && short-circuits, so
+    // get() is never evaluated for an account without a profile, and the
+    // expression stays in the subset of the language rules actually support.
+    function roleIs(value) {
+      return exists(userPath(request.auth.uid))
+          && get(userPath(request.auth.uid)).data.get('Role', -1) == value;
+    }
+
+    function isTeacher()     { return signedIn() && roleIs(1); }
+    function isCoordinator() { return signedIn() && roleIs(2); }
+
+    // Admin is accounts and invites only — deliberately not content. The legacy
+    // `Admin` flag stays honoured so the current admins keep working until their
+    // documents carry Role 3; Phase 6 deletes the flag and this branch.
+    function hasLegacyAdminFlag() {
+      return exists(userPath(request.auth.uid))
           && get(userPath(request.auth.uid)).data.get('Admin', false) == true;
+    }
+
+    function isAdmin() {
+      return signedIn() && (roleIs(3) || hasLegacyAdminFlag());
+    }
+
+    // Who may author quizzes. An admin is not classroom staff.
+    function canAuthorQuiz() {
+      return isTeacher() || isCoordinator();
+    }
+
+    // ------------------------------------------------------------- quiz review
+    // A quiz is invisible to students until the academic coordinator approves it.
+    // `review` is optional, and an absent map means "approved": every quiz that
+    // already works keeps working, and no backfill write is needed.
+    function reviewStatusOf(data) {
+      return data.get('review', {}).get('status', 'approved');
+    }
+
+    // A teacher may submit (or resubmit after a rejection) and may withdraw a
+    // submission — but never move a quiz into `approved`, which is the
+    // coordinator's signature.
+    function teacherReviewMove(before, after) {
+      return before == after
+          || (after == 'pending' && (before == 'draft' || before == 'rejected'))
+          || (after == 'draft' && (before == 'pending' || before == 'rejected'));
     }
 
     // Keys a user may never grant themselves on their own document.
@@ -113,6 +165,8 @@ service cloud.firestore {
 
       allow read: if isSelf(userId);
       allow read: if isAdmin();
+      // Coordinators need names and class rosters for oversight and reports.
+      allow read: if isCoordinator();
       // A teacher may read the profile of a student who joined their class.
       allow read: if signedIn()
                   && resource != null
@@ -138,11 +192,11 @@ service cloud.firestore {
                     && request.resource.data.get('Role', -1) == 0
                     && validUsername(request.resource.data.get('Username', ''));
 
-      // Role 2 = pending / profile needs repair. No Admin flag either.
-      allow create: if isSelf(userId)
-                    && !('Admin' in request.resource.data)
-                    && request.resource.data.get('Role', -1) == 2
-                    && validUsername(request.resource.data.get('Username', ''));
+      // The old "Role 2 = pending / needs repair" self-create branch is gone.
+      // 2 now means coordinator, so keeping it would let any verified user
+      // promote themselves. Pending is the ABSENCE of a usable Role, not a
+      // value — a profile with no Role (or an unknown one) still lands on
+      // "needs attention" in every client.
 
       // Teachers only via a redeemed invite.
       allow create: if isSelf(userId)
@@ -215,27 +269,42 @@ service cloud.firestore {
 
       allow read: if signedIn();
 
-      // `official` marks a quiz every student may play (the chapter quizzes). Only
-      // an admin may set it, or any teacher could promote their own quiz.
-      allow create: if signedIn()
+      // `official` marks a quiz every student may play (the chapter quizzes).
+      // Only a coordinator may set it, or any teacher could promote their own.
+      //
+      // A new quiz is born a draft and invisible: review is what lets it reach
+      // students, and a create that skipped that state would be an unreviewed
+      // quiz nobody ever looked at.
+      allow create: if canAuthorQuiz()
                     && request.resource.data.teacherId == request.auth.uid
-                    && !request.resource.data.keys().hasAny(['official', 'officialOrder']);
+                    && !request.resource.data.keys().hasAny(['official', 'officialOrder'])
+                    && reviewStatusOf(request.resource.data) == 'draft'
+                    && request.resource.data.get('visible', false) == false;
 
-      allow update: if isAdmin();
+      allow update: if isCoordinator()
+                    && request.resource.data.teacherId == resource.data.teacherId;
+
       allow update: if signedIn()
                     && resource.data.teacherId == request.auth.uid
                     && request.resource.data.teacherId == resource.data.teacherId
                     && !request.resource.data.diff(resource.data)
-                         .affectedKeys().hasAny(['official', 'officialOrder']);
+                         .affectedKeys().hasAny(['official', 'officialOrder'])
+                    && teacherReviewMove(
+                         reviewStatusOf(resource.data),
+                         reviewStatusOf(request.resource.data))
+                    // Visibility follows approval: a teacher may hide an approved
+                    // quiz, but may not publish one the coordinator has not seen.
+                    && (request.resource.data.get('visible', true) == false
+                        || reviewStatusOf(request.resource.data) == 'approved');
 
-      allow delete: if isAdmin();
+      allow delete: if isCoordinator();
       allow delete: if signedIn()
                     && resource.data.teacherId == request.auth.uid;
 
       match /questions/{questionId} {
         allow read: if signedIn();
 
-        allow write: if isAdmin();
+        allow write: if isCoordinator();
         allow write: if signedIn()
                      && get(/databases/$(database)/documents/quizzes/$(quizId)).data.teacherId == request.auth.uid;
       }
@@ -249,18 +318,18 @@ service cloud.firestore {
                     && request.resource.data.teacherId ==
                        get(/databases/$(database)/documents/quizzes/$(request.resource.data.quizId)).data.teacherId;
 
-      allow read: if isAdmin();
+      allow read: if isCoordinator();
       allow read: if signedIn() && resource.data.studentId == request.auth.uid;
       allow read: if signedIn() && resource.data.teacherId == request.auth.uid;
 
-      allow update: if isAdmin();
+      allow update: if isCoordinator();
       // A student may edit their own result but never the score.
       allow update: if signedIn()
                     && resource.data.studentId == request.auth.uid
                     && request.resource.data.score == resource.data.score;
       allow update: if signedIn() && resource.data.teacherId == request.auth.uid;
 
-      allow delete: if isAdmin();
+      allow delete: if isCoordinator();
       allow delete: if signedIn() && resource.data.teacherId == request.auth.uid;
     }
 
@@ -271,7 +340,7 @@ service cloud.firestore {
     // small and only the review page pays for it.
     match /resultDetails/{resultId} {
 
-      allow read: if isAdmin();
+      allow read: if isCoordinator();
       allow read: if signedIn()
                   && exists(resultPath(resultId))
                   && (get(resultPath(resultId)).data.studentId == request.auth.uid
@@ -287,7 +356,7 @@ service cloud.firestore {
       allow update: if false;
 
       // Cleanup follows whoever may delete the result itself.
-      allow delete: if isAdmin();
+      allow delete: if isCoordinator();
       allow delete: if signedIn()
                     && exists(resultPath(resultId))
                     && get(resultPath(resultId)).data.teacherId == request.auth.uid;
@@ -305,8 +374,7 @@ service cloud.firestore {
                     && code.matches('^[A-HJ-NP-Z2-9]{7}$')
                     && request.resource.data.keys().hasOnly(['teacherId'])
                     && request.resource.data.teacherId == request.auth.uid
-                    && exists(userPath(request.auth.uid))
-                    && get(userPath(request.auth.uid)).data.get('Role', -1) == 1;
+                    && isTeacher();
 
       allow update: if false;
       allow delete: if signedIn()
@@ -316,7 +384,37 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // ---------------------------------------------------------------- appConfig
+    // ------------------------------------------------------------ quizReports
+    // A student flags a quiz that looks wrong. The document id IS the result id,
+    // so an attempt can be reported once, and the coordinator can always trace
+    // the report back to the exact answers that were submitted.
+    match /quizReports/{resultId} {
+
+      // A student may read their own report to see it was received; the
+      // coordinator reads the whole queue. Admin has no content access.
+      allow read: if isCoordinator();
+      allow read: if signedIn() && resource.data.studentId == request.auth.uid;
+
+      allow create: if signedIn()
+                    && request.resource.data.studentId == request.auth.uid
+                    && exists(resultPath(resultId))
+                    && get(resultPath(resultId)).data.studentId == request.auth.uid
+                    && request.resource.data.quizId == get(resultPath(resultId)).data.quizId
+                    && request.resource.data.teacherId == get(resultPath(resultId)).data.teacherId
+                    && request.resource.data.status == 'open'
+                    && request.resource.data.reason in
+                         ['wrong_subject', 'wrong_answer', 'typo', 'other']
+                    && request.resource.data.note is string
+                    && request.resource.data.note.size() <= 300
+                    && request.resource.data.keys().hasOnly(
+                         ['quizId', 'teacherId', 'studentId', 'quizNameSnapshot',
+                          'reason', 'note', 'createdAt', 'status']);
+
+      allow update: if isCoordinator();
+      allow delete: if isCoordinator();
+    }
+
+    // --------------------------------------------------------------- appConfig
     // App-wide settings an admin edits from the dashboard. Right now that is the
     // update document the game reads at launch (min / latest version, force
     // update, maintenance), so an update no longer needs a hosting deploy.
@@ -349,7 +447,7 @@ service cloud.firestore {
     match /progress/{uid} {
 
       allow read: if isSelf(uid);
-      allow read: if isAdmin();
+      allow read: if isCoordinator();
 
       // A teacher may read the progress of a student on their roster. The check
       // goes through users/{uid}.TeacherID, which only a teacher can remove
@@ -361,8 +459,9 @@ service cloud.firestore {
 
       allow create, update: if isSelf(uid) && validProgress();
 
-      // Reports already handed out keep their copy; wiping the source is admin.
-      allow delete: if isAdmin();
+      // Reports already handed out keep their copy; wiping the source is content
+      // cleanup, so it belongs to the coordinator like every other result.
+      allow delete: if isCoordinator();
     }
   }
 }

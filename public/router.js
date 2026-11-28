@@ -1,12 +1,13 @@
 // Minimal hash router: "#/path?query". Each view module exports mount(root, ctx)
 // and may return a cleanup function that runs before the next view mounts.
-import { session, homeRoute, ownDashboardRoute, ROLE } from "./session.js";
+import { session, homeRoute, ownDashboardRoute, hasUsableRole, ROLE } from "./session.js";
 import { mount as mountLanding } from "./views/landing.js";
 import { mount as mountLogin } from "./views/login.js";
 import { mount as mountForgotPassword } from "./views/forgot-password.js";
 import { mount as mountResetPassword } from "./views/reset-password.js";
 import { mount as mountSignup } from "./views/signup.js";
 import { mount as mountAdmin } from "./views/admin.js";
+import { mount as mountCoordinator } from "./views/coordinator.js";
 import { mount as mountStudentDashboard } from "./views/student-dashboard.js";
 import { mount as mountTeacherDashboard } from "./views/teacher-dashboard.js";
 import { mount as mountQuizEditor } from "./views/quiz-editor.js";
@@ -27,9 +28,10 @@ const routes = {
     // creation), and a re-mount must be able to resume it.
     "/signup": { mount: mountSignup, title: "Sign up", public: true, alwaysAccessible: true },
     "/admin": { mount: mountAdmin, title: "Admin", adminOnly: true },
+    "/coordinator": { mount: mountCoordinator, title: "Academic coordinator", role: ROLE.COORDINATOR },
     "/student": { mount: mountStudentDashboard, title: "Student dashboard", role: ROLE.STUDENT },
-    "/teacher": { mount: mountTeacherDashboard, title: "Teacher dashboard", role: ROLE.TEACHER, adminMayEnter: true },
-    "/quiz-editor": { mount: mountQuizEditor, title: "Quiz editor", role: ROLE.TEACHER, adminMayEnter: true },
+    "/teacher": { mount: mountTeacherDashboard, title: "Teacher dashboard", role: ROLE.TEACHER, coordinatorMayEnter: true },
+    "/quiz-editor": { mount: mountQuizEditor, title: "Quiz editor", role: ROLE.TEACHER, coordinatorMayEnter: true },
     // Any signed-in user: the Firestore rules decide who may read a given result.
     "/result": { mount: mountResultReview, title: "Result review" },
     // Printable reports. Any signed-in user reaches the view, which then checks
@@ -118,8 +120,9 @@ export function renderRoute() {
         }
 
         if (route.role !== undefined && route.role !== session.role) {
-            // An admin may still open teacher-only pages (edit any quiz, review).
-            if (!(route.adminMayEnter && session.isAdmin)) {
+            // A coordinator may still open teacher-only pages: oversight means
+            // reviewing and repairing any quiz, and the rules let them.
+            if (!(route.coordinatorMayEnter && session.isCoordinator)) {
                 navigate(homeRoute(), { replace: true });
                 return;
             }
@@ -166,7 +169,7 @@ function updateHeader() {
     // Everyone signed in gets a way back to their own dashboard, whatever page
     // they are on — including the landing page.
     if (dashboardLink) {
-        const pending = !session.user || (session.role !== ROLE.STUDENT && session.role !== ROLE.TEACHER);
+        const pending = !session.user || !hasUsableRole();
         dashboardLink.href = `#${ownDashboardRoute()}`;
         dashboardLink.textContent = pending ? "Finish setup" : "Dashboard";
         dashboardLink.classList.toggle("hidden", !session.user);

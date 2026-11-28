@@ -10,7 +10,7 @@ const state = { error: null, notice: null };
  * What this account needs, given its profile:
  *   "create"  — no users/{uid} document at all
  *   "repair"  — document exists but the username is blank
- *   "pending" — Role 2 or missing: an admin has to decide
+ *   "pending" — Role is missing or not one of the four account types
  *   "ready"   — nothing to do here
  */
 export function accountState(profile) {
@@ -18,7 +18,10 @@ export function accountState(profile) {
     const role = typeof profile.Role === "number" ? profile.Role : null;
     const hasName = String(profile.Username ?? "").trim().length > 0;
 
-    if (role === 2 || role === null) return "pending";
+    // Role IS the account type: 0 student, 1 teacher, 2 coordinator, 3 admin.
+    // "Pending" is the absence of a usable role, not a value.
+    const known = role === 0 || role === 1 || role === 2 || role === 3;
+    if (!known) return "pending";
     if (!hasName) return "repair";
     return "ready";
 }
@@ -67,9 +70,7 @@ export function profileFormHtml({ mode, username = "", email = "", error = "", n
 export function pendingNoticeHtml({ profile, reason }) {
     const role = typeof profile?.Role === "number" ? profile.Role : null;
     const detail =
-        role === 2
-            ? "Your account is marked as pending. An administrator has to approve it before it can be used."
-            : "Your account has no role set yet. An administrator has to choose whether you are a student or a teacher.";
+        "This account has no valid role yet. An administrator has to decide whether it is a student, teacher, coordinator or admin.";
 
     return `
         <section class="card narrow">
@@ -147,9 +148,11 @@ function render() {
 
             await reloadProfile();
 
-            if (session.role === 1) window.location.hash = "#/teacher";
-            else if (session.role === 0) window.location.hash = "#/student";
-            else render();
+            if (accountState(session.profile) === "ready") {
+                window.location.hash = `#${ownDashboardRoute()}`;
+            } else {
+                render();
+            }
         } catch (error) {
             console.error("Profile repair failed", error);
             state.error =

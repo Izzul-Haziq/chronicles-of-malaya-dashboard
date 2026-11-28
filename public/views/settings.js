@@ -19,7 +19,7 @@ import {
 import { attachUsernameFeedback, cleanUsername, usernameProblem } from "../validate.js";
 import { csvDocument, csvField, downloadText } from "../csv.js";
 
-const ROLE_LABEL = { 0: "Student", 1: "Teacher", 2: "Pending" };
+const ROLE_LABEL = { 0: "Student", 1: "Teacher", 2: "Coordinator", 3: "Admin" };
 const MIN_PASSWORD = 8;
 
 /** Firebase sends its own action page; the link lands back on the site after. */
@@ -68,7 +68,7 @@ export function accountSummaryHtml({ profile, user }) {
             </dd>
             <dt>Role</dt>
             <dd>${escapeHtml(roleText)}${
-                profile?.Admin === true ? ' <span class="tag tag-taken">Admin</span>' : ""
+                profile?.Admin === true && role !== 3 ? ' <span class="tag tag-taken">Admin</span>' : ""
             }</dd>
             <dt>Member since</dt><dd>${escapeHtml(formatDateTime(profile?.Register_Timestamp))}</dd>
             <dt>Last sign-in</dt><dd>${escapeHtml(lastSignInText(user))}</dd>

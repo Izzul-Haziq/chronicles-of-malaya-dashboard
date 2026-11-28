@@ -6,7 +6,7 @@
 //   #/progress?chapter=…    the same page with one chapter highlighted (the game's
 //                           "Progress online" button links here)
 import { escapeHtml } from "../html.js";
-import { session, homeRoute, ROLE } from "../session.js";
+import { session, homeRoute, ROLE, canSeeEveryone } from "../session.js";
 import {
     fetchProgress,
     fetchUsersByIds,
@@ -216,10 +216,11 @@ export function mount(root, ctx) {
         return;
     }
 
-    // A teacher may open a student on their roster; the Firestore rules decide
-    // that, so anything else is reported as "not shared with you" below.
-    if (requested && !isSelf && session.role !== ROLE.TEACHER && !session.isAdmin) {
-        show(root, '<section class="card"><p class="alert error">Only a teacher or an administrator may view another student.</p></section>');
+    // A teacher may open a student on their roster, and the coordinator or an
+    // administrator may open anyone; the Firestore rules decide the rest, so
+    // anything else is reported as "not shared with you" below.
+    if (requested && !isSelf && session.role !== ROLE.TEACHER && !canSeeEveryone(session)) {
+        show(root, '<section class="card"><p class="alert error">Only a teacher, the academic coordinator or an administrator may view another student.</p></section>');
         return;
     }
 

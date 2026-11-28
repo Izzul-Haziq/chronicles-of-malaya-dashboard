@@ -420,8 +420,11 @@ export function mount(root, ctx) {
         const classList = classQuizzes();
         const best = bestAttempts(state.results);
 
-        const officialBody = state.official.length
-            ? quizzesTable(state.official, best)
+        // `visible` is the kill switch for an official quiz too: an approved quiz
+        // the coordinator hides must disappear from here, not just from the game.
+        const officialList = state.official.filter((quiz) => quizIsVisible(quiz));
+        const officialBody = officialList.length
+            ? quizzesTable(officialList, best)
             : '<p class="empty">No official quizzes have been published yet.</p>';
 
         let classBody;

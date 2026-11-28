@@ -310,7 +310,10 @@ export async function fetchRoster(teacherUid) {
     // it was before — and drop only accounts that are definitely staff.
     return snapshot.docs
         .map((entry) => ({ id: entry.id, ...entry.data() }))
-        .filter((profile) => profile.Role !== 1 && profile.Role !== 2 && profile.Admin !== true);
+        .filter(
+            (profile) =>
+                profile.Role !== 1 && profile.Role !== 2 && profile.Role !== 3 && profile.Admin !== true
+        );
 }
 
 export async function fetchTeacherQuizzes(teacherUid) {
@@ -393,17 +396,18 @@ export async function updateUserProfile(uid, changes, { current = null } = {}) {
     const payload = {};
     if (changes.Username !== undefined) payload.Username = String(changes.Username).trim();
     if (changes.Role !== undefined) payload.Role = Number(changes.Role);
+    // The legacy Admin flag is migration-only; new writes use Role 3.
     if (changes.Admin !== undefined) payload.Admin = Boolean(changes.Admin);
 
     if (Object.keys(payload).length === 0) return;
 
     const previous = current ?? {};
     const nextRole = payload.Role ?? previous.Role;
-    const nextAdmin = payload.Admin !== undefined ? payload.Admin : previous.Admin === true;
+    const staffRoles = [1, 2, 3];
     // Only on the transition into staff: rewriting these on every save would make
     // a plain rename touch fields it has no business touching.
-    const wasStaff = previous.Role === 1 || previous.Admin === true;
-    const isStaff = nextRole === 1 || nextAdmin;
+    const wasStaff = staffRoles.includes(previous.Role) || previous.Admin === true;
+    const isStaff = staffRoles.includes(nextRole);
 
     if (isStaff && !wasStaff) {
         payload.TeacherID = [];
@@ -444,6 +448,63 @@ export async function deleteResult(resultId) {
  */
 export async function deleteUserProfile(uid) {
     await deleteDoc(doc(db, "users", uid));
+}
+
+// ---------------------------------------------------------------------------
+// Quiz reports
+// ---------------------------------------------------------------------------
+
+/** What a student may flag. Kept in one place so the coordinator's queue agrees. */
+export const REPORT_REASONS = [
+    { value: "wrong_subject", label: "This is not a history (Sejarah) quiz" },
+    { value: "wrong_answer", label: "An answer is marked wrong" },
+    { value: "typo", label: "A typo or an unclear question" },
+    { value: "other", label: "Something else" }
+];
+
+export function reportReasonLabel(value) {
+    return REPORT_REASONS.find((reason) => reason.value === value)?.label ?? value;
+}
+
+/**
+ * Flags one attempt. The document id IS the result id, so a student cannot flood
+ * the queue with duplicates (a second write is an update, and only a coordinator
+ * may update) and the report always points at the answers that were submitted.
+ */
+export async function reportQuiz(result, { reason, note = "" } = {}) {
+    const snapshot = await getDoc(doc(db, "results", result.id));
+    if (!snapshot.exists()) throw new Error("result-not-found");
+    const data = snapshot.data();
+
+    const quiz = await fetchQuizDoc(data.quizId).catch(() => null);
+
+    await setDoc(doc(db, "quizReports", result.id), {
+        quizId: data.quizId,
+        teacherId: data.teacherId ?? "",
+        studentId: data.studentId,
+        quizNameSnapshot: String(quiz?.name ?? "").trim(),
+        reason,
+        note: String(note ?? "").trim().slice(0, 300),
+        createdAt: serverTimestamp(),
+        status: "open"
+    });
+}
+
+/** Coordinator triage: `open` -> `dismissed` or `actioned`. */
+export async function setQuizReportStatus(reportId, status) {
+    await updateDoc(doc(db, "quizReports", reportId), {
+        status,
+        handledAt: serverTimestamp()
+    });
+}
+
+export async function fetchQuizReports(status = "open") {
+    const snapshot = await getDocs(
+        query(collection(db, "quizReports"), where("status", "==", status))
+    );
+    return snapshot.docs
+        .map((entry) => ({ id: entry.id, ...entry.data() }))
+        .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 }
 
 // ---------------------------------------------------------------------------
@@ -712,15 +773,81 @@ export function clampAttemptLimit(value) {
     return Math.min(MAX_ATTEMPTS, number);
 }
 
-export async function createQuizDoc(teacherUid, name, visible = true, attemptLimit = 0) {
+/**
+ * Review states. A quiz is invisible to students until a coordinator approves it.
+ * An absent `review` map means "approved", so every quiz written before the flow
+ * existed keeps working without a backfill.
+ */export const REVIEW = {
+    DRAFT: "draft",
+    PENDING: "pending",
+    APPROVED: "approved",
+    REJECTED: "rejected"
+};
+
+export function quizReviewStatus(quiz) {
+    const status = quiz?.review?.status;
+    return typeof status === "string" ? status : REVIEW.APPROVED;
+}
+
+export function quizIsApproved(quiz) {
+    return quizReviewStatus(quiz) === REVIEW.APPROVED;
+}
+
+export function quizReviewNote(quiz) {
+    return String(quiz?.review?.note ?? "").trim();
+}
+
+/**
+ * A new quiz is always born a draft and invisible — the rules reject anything
+ * else, so a quiz can never reach a student without passing the coordinator.
+ */
+export async function createQuizDoc(teacherUid, name, attemptLimit = 0) {
     const created = await addDoc(collection(db, "quizzes"), {
         name,
         teacherId: teacherUid,
-        visible: visible !== false,
+        visible: false,
         attemptLimit: clampAttemptLimit(attemptLimit),
+        review: { status: REVIEW.DRAFT },
         updated_at: serverTimestamp()
     });
     return created.id;
+}
+
+/** Teacher actions. The rules allow only draft/rejected -> pending and back. */
+export async function submitQuizForReview(quizId) {
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status: REVIEW.PENDING },
+        updated_at: serverTimestamp()
+    });
+}
+
+export async function withdrawQuizFromReview(quizId) {
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status: REVIEW.DRAFT },
+        updated_at: serverTimestamp()
+    });
+}
+
+/** Coordinator action: the only way a quiz becomes visible to students. */
+export async function setQuizReview(quizId, status, note = "") {
+    const approved = status === REVIEW.APPROVED;
+    await updateDoc(doc(db, "quizzes", quizId), {
+        review: { status, note: String(note ?? "").trim() },
+        // Publishing and approving are the same act: a quiz the coordinator has
+        // not signed off must never be able to appear.
+        visible: approved,
+        updated_at: serverTimestamp()
+    });
+}
+
+/** Quizzes waiting on the coordinator, newest first (sorted here: no index needed). */
+export async function fetchQuizzesByReviewStatus(status) {
+    const snapshot = await getDocs(
+        query(collection(db, "quizzes"), where("review.status", "==", status))
+    );
+    return snapshot.docs
+        .map((entry) => ({ id: entry.id, ...entry.data() }))
+        .sort((a, b) => b.updated_at?.toMillis?.() - a.updated_at?.toMillis?.() || 0);
 }
 
 /**
