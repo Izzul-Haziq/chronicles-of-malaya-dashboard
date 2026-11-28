@@ -7,7 +7,7 @@
 // library, real vector text, and a filename taken from `document.title`.
 
 import { escapeHtml } from "../html.js";
-import { ROLE } from "../session.js";
+import { ROLE, canSeeEveryone } from "../session.js";
 import {
     PASS_MARK,
     countQuizQuestions,
@@ -108,7 +108,7 @@ async function storyFor(uid) {
 
 async function studentModel({ uid, teacherId, session }) {
     const isSelf = uid === session.user?.uid;
-    const isTeacher = session.role === ROLE.TEACHER && !session.isAdmin;
+    const isTeacher = session.role === ROLE.TEACHER && !canSeeEveryone(session);
 
     let profile = null;
     let results = [];
@@ -116,7 +116,7 @@ async function studentModel({ uid, teacherId, session }) {
     if (isSelf) {
         profile = session.profile;
         results = await fetchStudentResults(uid);
-    } else if (session.isAdmin) {
+    } else if (canSeeEveryone(session)) {
         profile = (await fetchUsersByIds([uid])).get(uid) ?? null;
         results = (await fetchAllResults()).filter((result) => result.studentId === uid);
     } else {
@@ -184,7 +184,7 @@ async function quizModel({ quizId, session }) {
     let results = [];
     let profilesById = new Map();
 
-    if (session.isAdmin) {
+    if (canSeeEveryone(session)) {
         results = (await fetchAllResults()).filter((result) => result.quizId === quizId);
         profilesById = await fetchUsersByIds(results.map((result) => result.studentId));
     } else {
@@ -242,7 +242,7 @@ async function quizModel({ quizId, session }) {
     const limit = quizAttemptLimit(quiz);
     // The owner's name, not the reader's: an admin printing someone else's quiz
     // report must not sign it with their own name.
-    const teacherName = session.isAdmin
+    const teacherName = canSeeEveryone(session)
         ? ((await fetchUsersByIds([quiz.teacherId])).get(quiz.teacherId)?.Username ?? "").trim()
         : (session.profile?.Username ?? "").trim();
     const details = [
@@ -279,6 +279,12 @@ function backLinkFor({ session, kind }) {
         return {
             href: kind === "quiz" ? "#/admin?tab=quizzes" : "#/admin?tab=users",
             label: "Back to admin"
+        };
+    }
+    if (session.isCoordinator) {
+        return {
+            href: kind === "quiz" ? "#/coordinator?tab=quizzes" : "#/coordinator?tab=students",
+            label: "Back to coordinator"
         };
     }
     if (session.role === ROLE.TEACHER) {
@@ -334,11 +340,11 @@ export function mount(root, ctx) {
         });
         return;
     }
-    if (quizId && session.role !== ROLE.TEACHER && !session.isAdmin) {
+    if (quizId && session.role !== ROLE.TEACHER && !canSeeEveryone(session)) {
         root.innerHTML = chromeHtml({
             back,
             heading,
-            body: errorBody("Only a teacher can print a class quiz report.")
+            body: errorBody("Only a teacher or the academic coordinator can print a class quiz report.")
         });
         return;
     }

@@ -1,5 +1,5 @@
 import { escapeHtml } from "../html.js";
-import { homeRoute, ROLE } from "../session.js";
+import { homeRoute, ROLE, canSeeEveryone } from "../session.js";
 import {
     answerCredit,
     answerIsWrong,
@@ -201,10 +201,14 @@ function missedQuestionCard(question, pickedIds) {
  */
 export function backLinkFor(session, from = "") {
     const isAdmin = session?.isAdmin === true;
+    const isCoordinator = session?.isCoordinator === true;
     const role = session?.role ?? null;
     const isTeacher = role === ROLE.TEACHER;
 
     if (from === "admin" && isAdmin) return { href: "#/admin?tab=results", label: "Back to all results" };
+    if (from === "coordinator" && isCoordinator) {
+        return { href: "#/coordinator?tab=results", label: "Back to all results" };
+    }
     if (from === "teacher" && (isTeacher || isAdmin)) {
         return { href: "#/teacher?tab=results", label: "Back to results" };
     }
@@ -213,6 +217,7 @@ export function backLinkFor(session, from = "") {
     }
 
     if (isAdmin) return { href: "#/admin?tab=results", label: "Back to all results" };
+    if (isCoordinator) return { href: "#/coordinator?tab=results", label: "Back to all results" };
     if (isTeacher) return { href: "#/teacher?tab=results", label: "Back to results" };
     if (role === ROLE.STUDENT) return { href: "#/student?tab=results", label: "Back to my results" };
     return { href: `#${homeRoute()}`, label: "Back to dashboard" };
@@ -598,7 +603,7 @@ export function mount(root, ctx) {
                     quizId: result.quizId,
                     studentId: result.studentId,
                     viewerUid: session.user?.uid ?? "",
-                    isAdmin: Boolean(session.isAdmin)
+                    isAdmin: canSeeEveryone(session)
                 })
             ]);
 

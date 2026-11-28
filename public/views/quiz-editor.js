@@ -1,4 +1,5 @@
 import { escapeHtml } from "../html.js";
+import { canSeeEveryone } from "../session.js";
 import {
     MAX_ATTEMPTS,
     MAX_QUESTIONS,
@@ -407,7 +408,7 @@ export function mount(root, ctx) {
                 return;
             }
             // Admins may edit any quiz; teachers only their own.
-            if (quiz.teacherId && quiz.teacherId !== session.user.uid && !session.isAdmin) {
+            if (quiz.teacherId && quiz.teacherId !== session.user.uid && !canSeeEveryone(session)) {
                 showError("This quiz belongs to another teacher, so it can't be edited here.");
                 return;
             }
