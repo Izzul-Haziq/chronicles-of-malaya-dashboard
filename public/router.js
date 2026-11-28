@@ -30,7 +30,12 @@ const routes = {
     "/admin": { mount: mountAdmin, title: "Admin", adminOnly: true },
     "/coordinator": { mount: mountCoordinator, title: "Academic coordinator", role: ROLE.COORDINATOR },
     "/student": { mount: mountStudentDashboard, title: "Student dashboard", role: ROLE.STUDENT },
-    "/teacher": { mount: mountTeacherDashboard, title: "Teacher dashboard", role: ROLE.TEACHER, coordinatorMayEnter: true },
+    // Teacher-only: a coordinator has the same quizzes and results, with more
+    // reach, in #/coordinator. Letting them in here only ever rendered an empty
+    // roster, because the page keys off their own uid.
+    "/teacher": { mount: mountTeacherDashboard, title: "Teacher dashboard", role: ROLE.TEACHER },
+    // ...but the editor stays open to a coordinator: that is how a submission is
+    // inspected before it is approved.
     "/quiz-editor": { mount: mountQuizEditor, title: "Quiz editor", role: ROLE.TEACHER, coordinatorMayEnter: true },
     // Any signed-in user: the Firestore rules decide who may read a given result.
     "/result": { mount: mountResultReview, title: "Result review" },
