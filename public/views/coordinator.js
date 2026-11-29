@@ -6,6 +6,7 @@
 // used, so the two pages cannot drift apart visually.
 
 import { escapeHtml } from "../html.js";
+import { showToast } from "../toast.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
 import { downloadText } from "../csv.js";
 import {
@@ -18,7 +19,6 @@ import {
     fetchAllUsers,
     fetchQuizReports,
     reportReasonLabel,
-    setQuizOfficial,
     setQuizReportStatus,
     toMillis
 } from "../data.js";
@@ -50,8 +50,6 @@ export function mount(root, ctx) {
         questionCounts: new Map(),
         usersById: new Map(),
         quizFilter: ctx.params?.quiz ?? "",
-        notice: null,
-        actionError: null,
         loading: true,
         error: null
     };
@@ -92,10 +90,8 @@ export function mount(root, ctx) {
 
     const tabCount = (id) => {
         if (state.loading || state.error) return null;
+        // Only reports are a notification; the rest are just totals.
         if (id === "reports") return state.reports.length;
-        if (id === "quizzes") return state.quizzes.length;
-        if (id === "results") return state.results.length;
-        if (id === "students") return state.users.filter((user) => user.Role === 0).length;
         return null;
     };
 
@@ -112,33 +108,20 @@ export function mount(root, ctx) {
         }).join("");
     };
 
-    const statusBlock = () => {
-        if (state.actionError) return `<p class="alert error" role="alert">${escapeHtml(state.actionError)}</p>`;
-        if (state.notice) return `<p class="alert ok" role="status">${escapeHtml(state.notice)}</p>`;
-        return "";
-    };
-
+    /** Sets the panel content. Action feedback goes to a toast, not the layout. */
     const paint = (html) => {
-        panel.innerHTML = statusBlock() + html;
+        panel.innerHTML = html;
     };
 
-    const setNotice = (text) => {
-        state.notice = text;
-        state.actionError = null;
-    };
+    const setNotice = (text) => showToast(text, { type: "ok" });
 
-    const setActionError = (text) => {
-        state.actionError = text;
-        state.notice = null;
-    };
+    const setActionError = (text) => showToast(text, { type: "error" });
 
     const runAction = async (label, action) => {
-        state.notice = null;
-        state.actionError = null;
         try {
             const message = await action();
             setNotice(message || `${label} saved.`);
-            await load({ keepStatus: true });
+            await load();
         } catch (error) {
             console.error(`${label} failed`, error);
             setActionError(`${label} failed: ${describeDataError(error)}`);
@@ -285,9 +268,9 @@ export function mount(root, ctx) {
                         users: state.users,
                         quizzes: state.quizzes,
                         results: state.results,
-                        invites: [],
                         questionCounts: state.questionCounts,
-                        usersById: state.usersById
+                        usersById: state.usersById,
+                        openReports: state.reports.length
                     })}
                 `);
 
@@ -323,25 +306,6 @@ export function mount(root, ctx) {
 
                 panel.querySelectorAll("[data-quiz-results]").forEach((button) => {
                     button.addEventListener("click", () => goToResults(button.dataset.quizResults));
-                });
-
-                panel.querySelectorAll("[data-official]").forEach((button) => {
-                    button.addEventListener("click", async () => {
-                        const quizId = button.dataset.official;
-                        const next = button.dataset.nextOfficial === "1";
-                        const label = button.dataset.quizLabel;
-
-                        const message = next
-                            ? `Mark “${label}” official?\n\nEvery student can then play it without joining a class.`
-                            : `Unmark “${label}” as official?\n\nIt goes back to being playable only by classes that joined its owner.`;
-                        if (!window.confirm(message)) return;
-
-                        button.disabled = true;
-                        await runAction("Official flag", async () => {
-                            await setQuizOfficial(quizId, next);
-                            return `“${label}” is ${next ? "now" : "no longer"} official.`;
-                        });
-                    });
                 });
 
                 panel.querySelectorAll("[data-delete-quiz]").forEach((button) => {
@@ -469,13 +433,9 @@ export function mount(root, ctx) {
         renderPanel();
     });
 
-    const load = async ({ keepStatus = false } = {}) => {
+    const load = async () => {
         state.loading = true;
         state.error = null;
-        if (!keepStatus) {
-            state.notice = null;
-            state.actionError = null;
-        }
         renderPanel();
 
         try {

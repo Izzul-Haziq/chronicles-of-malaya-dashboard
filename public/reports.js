@@ -85,7 +85,7 @@ function storyHtml(story) {
 
     return `<section class="report-block">
         <h2>Story progress</h2>
-        <table class="report-table">
+        <table class="report-table report-story">
             <thead>
                 <tr>
                     <th>Chapter</th><th>Progress</th><th>Scenes</th><th>Current scene</th>

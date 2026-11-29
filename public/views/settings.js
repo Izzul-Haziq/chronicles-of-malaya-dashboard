@@ -1,5 +1,6 @@
 import { escapeHtml } from "../html.js";
-import { setFlash, takeFlash } from "../flash.js";
+import { takeFlash } from "../flash.js";
+import { showToast } from "../toast.js";
 import {
     changePassword,
     notifySessionChange,
@@ -118,6 +119,8 @@ export function myResultsCsv({ results, quizzes }) {
 export function mount(root, ctx) {
     const { session } = ctx;
     const flash = takeFlash();
+    // Carried over from another page; shown in the same corner as everything else.
+    if (flash) showToast(flash, { type: "ok" });
 
     // A profile is required for every field on this page; the pending screen
     // already owns the "create/repair your profile" job.
@@ -139,7 +142,6 @@ export function mount(root, ctx) {
         <section class="card">
             <h1>Account settings</h1>
             <p class="muted">Your details as the game and the dashboards see them.</p>
-            ${flash ? `<p class="alert ok" role="status">${escapeHtml(flash)}</p>` : ""}
             ${accountSummaryHtml({ profile, user: session.user })}
             <p class="muted small">
                 Renames reach the game the next time it starts — it keeps its own cached copy of your profile.
@@ -190,7 +192,6 @@ export function mount(root, ctx) {
                            We'll email a link to <strong>${escapeHtml(session.user.email ?? "")}</strong>.
                            Open it, then press “I've verified”.
                        </p>
-                       <p class="alert ok hidden" role="status"></p>
                        <p class="alert error hidden" role="alert"></p>
                        <div class="form-actions">
                            <button class="btn" type="button" id="send-verification">Send verification link</button>
@@ -204,7 +205,6 @@ export function mount(root, ctx) {
                 ? `<section class="card">
                        <h2>Your data</h2>
                        <p class="muted">Download every score you have recorded on this account.</p>
-                       <p class="alert ok hidden" role="status"></p>
                        <p class="alert error hidden" role="alert"></p>
                        <button class="btn btn-ghost" type="button" id="export-results">Download my results (CSV)</button>
                    </section>`
@@ -246,7 +246,7 @@ export function mount(root, ctx) {
         try {
             await updateOwnUsername(next);
             // Re-render so the header, this page and the dashboards all agree.
-            setFlash("Username updated.");
+            showToast("Username updated.", { type: "ok" });
             notifySessionChange();
         } catch (error) {
             console.error("Username change failed", error);
@@ -291,7 +291,7 @@ export function mount(root, ctx) {
         try {
             await changePassword(current, next);
             passwordForm.reset();
-            setFlash("Password changed.");
+            showToast("Password changed.", { type: "ok" });
             notifySessionChange();
         } catch (error) {
             console.error("Password change failed", error);
@@ -304,21 +304,18 @@ export function mount(root, ctx) {
     // ---------------------------------------------------------- email verifying
     const verifyCard = root.querySelector("#send-verification")?.closest(".card");
     if (verifyCard) {
-        const okBox = verifyCard.querySelector(".alert.ok");
         const errorBox = verifyCard.querySelector(".alert.error");
         const sendButton = verifyCard.querySelector("#send-verification");
         const checkButton = verifyCard.querySelector("#check-verified");
 
         sendButton.addEventListener("click", async () => {
-            okBox.classList.add("hidden");
             errorBox.classList.add("hidden");
             sendButton.disabled = true;
             sendButton.textContent = "Sending…";
 
             try {
                 await sendEmailVerification();
-                okBox.textContent = "Verification link sent. Check your inbox (and spam).";
-                okBox.classList.remove("hidden");
+                showToast("Verification link sent. Check your inbox (and spam).", { type: "ok" });
 
                 // Firebase throttles resends; hold the button for a moment.
                 let wait = 30;
@@ -341,7 +338,6 @@ export function mount(root, ctx) {
         });
 
         checkButton.addEventListener("click", async () => {
-            okBox.classList.add("hidden");
             errorBox.classList.add("hidden");
             checkButton.disabled = true;
             checkButton.textContent = "Checking…";
@@ -349,7 +345,7 @@ export function mount(root, ctx) {
             try {
                 const user = await refreshVerifiedState();
                 if (user?.emailVerified) {
-                    setFlash("Email verified.");
+                    showToast("Email verified.", { type: "ok" });
                     notifySessionChange();
                     return;
                 }
@@ -374,9 +370,7 @@ export function mount(root, ctx) {
     if (exportButton) {
         exportButton.addEventListener("click", async () => {
             const card = exportButton.closest(".card");
-            const okBox = card.querySelector(".alert.ok");
             const errorBox = card.querySelector(".alert.error");
-            okBox.classList.add("hidden");
             errorBox.classList.add("hidden");
             exportButton.disabled = true;
             exportButton.textContent = "Preparing…";
@@ -388,8 +382,7 @@ export function mount(root, ctx) {
                         : await fetchStudentResults(session.user.uid);
 
                 if (results.length === 0) {
-                    okBox.textContent = "No results recorded yet, so there is nothing to export.";
-                    okBox.classList.remove("hidden");
+                    showToast("No results recorded yet, so there is nothing to export.", { type: "error" });
                     return;
                 }
 
@@ -397,8 +390,7 @@ export function mount(root, ctx) {
                 const stamp = new Date().toISOString().slice(0, 10);
                 downloadText(`my-results-${stamp}.csv`, myResultsCsv({ results, quizzes }));
 
-                okBox.textContent = `Exported ${results.length} result(s).`;
-                okBox.classList.remove("hidden");
+                showToast(`Exported ${results.length} result(s).`, { type: "ok" });
             } catch (error) {
                 console.error("Result export failed", error);
                 errorBox.textContent = describeDataError(error);

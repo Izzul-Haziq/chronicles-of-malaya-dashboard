@@ -1,4 +1,5 @@
 import { escapeHtml } from "../html.js";
+import { showToast } from "../toast.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
 import { filterResultsByStudent, pagerHtml, sortHeader, sortOptionsHtml, sortResults } from "../tables.js";
 import {
@@ -155,7 +156,7 @@ export function rosterTableHtml({ roster, attemptsByStudent }) {
                     <td class="row-actions">
                         <a class="btn btn-ghost btn-small" href="#/report/student?uid=${encodeURIComponent(
                             student.id
-                        )}">Report</a>
+                        )}">Progress</a>
                         <a class="btn btn-ghost btn-small" href="#/progress?uid=${encodeURIComponent(
                             student.id
                         )}">Game progress</a>
@@ -280,7 +281,7 @@ export function resultsTableHtml({
 const TABS = [
     { id: "overview", label: "Overview" },
     { id: "results", label: "Results" },
-    { id: "roster", label: "Roster" }
+    { id: "roster", label: "Class roster" }
 ];
 
 export function mount(root, ctx) {
@@ -306,9 +307,7 @@ export function mount(root, ctx) {
         studentQuery: "",
         page: 1,
         loading: true,
-        error: null,
-        codeNotice: "",
-        codeError: ""
+        error: null
     };
 
     const PAGE_SIZE = 25;
@@ -316,24 +315,15 @@ export function mount(root, ctx) {
     const classCode = () => String(session.profile?.TeacherCode ?? "").trim();
     const studentLabel = (uid) => state.profiles.get(uid)?.Username?.trim() || "(unknown student)";
 
-    const tabCount = (id) => {
-        if (id === "results") return state.results.length;
-        if (id === "roster") return state.roster.length;
-        return null;
-    };
-
     // ---------------------------------------------------------------- markup
 
     const navHtml = () => `
         <nav class="tabs tabs-nav" id="teacher-tabs" aria-label="Teacher dashboard sections">
             ${TABS.map((tab) => {
                 const active = tab.id === state.tab;
-                const count = state.loading || state.error ? null : tabCount(tab.id);
                 return `
                     <button class="tab${active ? " is-active" : ""}" type="button" data-tab="${tab.id}"
-                            aria-current="${active ? "page" : "false"}">${escapeHtml(tab.label)}${
-                        count ? `<span class="tab-count">${count}</span>` : ""
-                    }</button>
+                            aria-current="${active ? "page" : "false"}">${escapeHtml(tab.label)}</button>
                 `;
             }).join("")}
         </nav>
@@ -360,8 +350,6 @@ export function mount(root, ctx) {
                     }>Copy code</button>
                 </div>
             </div>
-            ${state.codeError ? `<p class="alert error" role="alert">${escapeHtml(state.codeError)}</p>` : ""}
-            ${state.codeNotice ? `<p class="alert ok" role="status">${escapeHtml(state.codeNotice)}</p>` : ""}
             <p class="muted small">Generating a new code stops the old one from working.</p>
         </section>
 
@@ -428,19 +416,18 @@ export function mount(root, ctx) {
             return;
         }
 
-        state.codeNotice = "";
-        state.codeError = "";
         button.disabled = true;
         button.textContent = "Generating…";
 
         try {
             const code = await createJoinCode();
-            state.codeNotice = `New class code: ${code}`;
+            showToast(`New class code: ${code}`, { type: "ok" });
             renderPage();
         } catch (error) {
             console.error("Could not generate a join code", error);
-            state.codeError = describeDataError(error);
-            renderPage();
+            showToast(describeDataError(error), { type: "error" });
+            button.disabled = false;
+            button.textContent = "Generate new code";
         }
     };
 
@@ -476,7 +463,7 @@ export function mount(root, ctx) {
                     await load();
                 } catch (error) {
                     console.error("Delete quiz failed", error);
-                    window.alert(describeDataError(error));
+                    showToast(describeDataError(error), { type: "error" });
                     button.disabled = false;
                     button.textContent = "Delete";
                 }
@@ -556,7 +543,7 @@ export function mount(root, ctx) {
                     await load();
                 } catch (error) {
                     console.error("Remove student failed", error);
-                    window.alert(describeDataError(error));
+                    showToast(describeDataError(error), { type: "error" });
                     button.disabled = false;
                     button.textContent = "Remove";
                 }
@@ -576,7 +563,6 @@ export function mount(root, ctx) {
             const button = event.target.closest("[data-tab]");
             if (!button) return;
             state.tab = button.dataset.tab;
-            state.codeNotice = "";
             rememberTab("teacher", state.tab);
             syncPageUrl("/teacher", {
                 tab: state.tab,
@@ -639,3 +625,4 @@ export function mount(root, ctx) {
 
     load();
 }
+

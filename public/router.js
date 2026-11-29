@@ -155,7 +155,6 @@ export function renderRoute() {
 function updateHeader() {
     const who = document.getElementById("who");
     const logoutButton = document.getElementById("logout");
-    const adminLink = document.getElementById("admin-link");
     const dashboardLink = document.getElementById("dashboard-link");
     const settingsLink = document.getElementById("settings-link");
 
@@ -167,9 +166,6 @@ function updateHeader() {
     logoutButton.classList.toggle("hidden", !session.user);
     // The name is a label now, so settings needs a control of its own.
     settingsLink?.classList.toggle("hidden", !session.user);
-
-    // Only admins see the shortcut; the route itself is guarded too.
-    adminLink?.classList.toggle("hidden", !session.isAdmin);
 
     // Everyone signed in gets a way back to their own dashboard, whatever page
     // they are on — including the landing page.

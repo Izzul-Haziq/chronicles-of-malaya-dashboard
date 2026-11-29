@@ -1,4 +1,15 @@
+import {
+    changeLoginEmail,
+    createResetLink,
+    describeAdminError,
+    fetchLogins,
+    removeLogin,
+    revokeLoginSessions,
+    setLoginDisabled
+} from "../admin-api.js";
+import { openDialog } from "../dialog.js";
 import { escapeHtml } from "../html.js";
+import { showToast } from "../toast.js";
 import { homeRoute } from "../session.js";
 import { csvDocument, csvField } from "../csv.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
@@ -44,6 +55,7 @@ const STATUS_LABEL = {
 const TABS = [
     { id: "overview", label: "Overview" },
     { id: "users", label: "Users" },
+    { id: "logins", label: "Logins" },
     { id: "pending", label: "Needs attention" },
     { id: "invites", label: "Invites" },
     { id: "version", label: "App update" }
@@ -136,10 +148,103 @@ function stampText(value) {
     return ms ? formatDateTime({ toDate: () => new Date(ms) }) : "—";
 }
 
-export function overviewHtml({ users, quizzes, results, invites, questionCounts, usersById }) {
+/** Wording differs per console; the shape of the page does not. */
+const OVERVIEW_COPY = {
+    admin: {
+        checks: "Access audit",
+        hint: "Accounts, roles and invites. Quizzes and results belong to the academic coordinator.",
+        shortcuts: [
+            ["Needs attention", "pending"],
+            ["Logins", "logins"],
+            ["Invites", "invites"],
+            ["App update", "version"]
+        ]
+    },
+    coordinator: {
+        checks: "Oversight checks",
+        hint: "Quizzes, results and story progress across the whole school.",
+        shortcuts: [
+            ["Open reports", "reports"],
+            ["All quizzes", "quizzes"],
+            ["Results", "results"],
+            ["Students", "students"]
+        ]
+    }
+};
+
+function statCards(stats) {
+    return `
+        <div class="stat-grid overview-stats">
+            ${stats
+                .map(([label, value, modifier = ""]) => {
+                    // A date or a rate needs smaller type than a count, or it
+                    // wraps and makes its tile taller than the rest of the row.
+                    const classes = modifier
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .map((name) => ` is-${name}`)
+                        .join("");
+                    return `
+                    <div class="stat${classes}">
+                        <span class="stat-value">${escapeHtml(String(value))}</span>
+                        <span class="stat-label">${escapeHtml(label)}</span>
+                    </div>`;
+                })
+                .join("")}
+        </div>
+    `;
+}
+
+/** Checks that link to the tab that fixes them, plus a shortcut rail on wide screens. */
+function overviewPanels({ variant, checks, extra = "" }) {
+    const copy = OVERVIEW_COPY[variant];
+    const path = variant === "admin" ? "/admin" : "/coordinator";
+
+    return `
+        <div class="overview-split">
+            <section class="check-panel">
+                <div class="check-head">
+                    <h3>${escapeHtml(copy.checks)}</h3>
+                    <p class="muted small">${escapeHtml(copy.hint)}</p>
+                </div>
+                ${
+                    checks.length
+                        ? `<ul class="check-list">${checks
+                              .map(
+                                  (check) => `
+                              <li class="check">
+                                  <span class="check-dot" aria-hidden="true"></span>
+                                  <span class="check-text">${escapeHtml(check.text)}</span>
+                                  ${
+                                      check.tab
+                                          ? `<a class="check-action" href="#${path}?tab=${check.tab}">Review</a>`
+                                          : ""
+                                  }
+                              </li>`
+                              )
+                              .join("")}</ul>`
+                        : '<p class="check-empty">Nothing needs attention.</p>'
+                }
+                ${extra}
+            </section>
+            <section class="shortcut-panel">
+                <h3>Shortcuts</h3>
+                <div class="shortcut-links">
+                    ${copy.shortcuts
+                        .map(
+                            ([label, tab]) =>
+                                `<a class="btn btn-ghost btn-small" href="#${path}?tab=${tab}">${escapeHtml(label)}</a>`
+                        )
+                        .join("")}
+                </div>
+            </section>
+        </div>
+    `;
+}
+
+export function overviewHtml({ users, quizzes, results, questionCounts, usersById, openReports = null }) {
     const students = users.filter((u) => u.Role === 0);
     const teachers = users.filter((u) => u.Role === 1);
-    const admins = users.filter((u) => u.Role === 3 || u.Admin === true);
     const flagged = users.filter((u) => needsRepair(u).bad);
 
     const percents = results
@@ -149,23 +254,20 @@ export function overviewHtml({ users, quizzes, results, invites, questionCounts,
         ? Math.round((percents.reduce((a, b) => a + b, 0) / percents.length) * 100)
         : null;
 
-    const activeInvites = invites.filter((i) => inviteStatus(i) === "active").length;
     const lastAttempt = results.reduce((latest, r) => Math.max(latest, toMillis(r.submitted_at)), 0);
 
     const stats = [
-        ["Users", users.length],
         ["Students", students.length],
         ["Teachers", teachers.length],
-        ["Admins", admins.length],
-        ["Needs attention", flagged.length],
         ["Quizzes", quizzes.length],
         ["Attempts", results.length],
         ["Average score", average === null ? "—" : `${average}%`],
-        ["Active invites", activeInvites],
-        ["Last attempt", lastAttempt ? stampText({ toMillis: () => lastAttempt }) : "—"]
+        ["Last attempt", lastAttempt ? stampText({ toMillis: () => lastAttempt }) : "—", "text"],
+        ["Needs a fix", flagged.length, flagged.length ? "warn" : ""]
     ];
+    if (openReports !== null) stats.push(["Open reports", openReports, openReports ? "warn" : ""]);
 
-    const issues = [];
+    const checks = [];
     const deletedQuizResults = results.filter((r) => r.quizId && !quizzes.some((q) => q.id === r.quizId)).length;
     const noStudentResults = results.filter((r) => !hasProfile(usersById, r.studentId)).length;
     const orphaned = orphanResults(results, quizzes, usersById).length;
@@ -174,53 +276,28 @@ export function overviewHtml({ users, quizzes, results, invites, questionCounts,
     const unknownTeacher = quizzes.filter((q) => !usersById.has(q.teacherId)).length;
     const hiddenQuizzes = quizzes.filter((quiz) => !quizIsVisible(quiz)).length;
 
-    if (flagged.length) issues.push(`${flagged.length} account(s) need a role or username fix.`);
-    if (deletedQuizResults) issues.push(`${deletedQuizResults} result(s) point at a deleted quiz.`);
+    if (flagged.length) checks.push({ text: `${flagged.length} account(s) need a role or username fix.`, tab: "students" });
+    if (deletedQuizResults) checks.push({ text: `${deletedQuizResults} result(s) point at a deleted quiz.`, tab: "results" });
     if (noStudentResults) {
-        issues.push(`${noStudentResults} result(s) belong to a student whose profile no longer exists.`);
+        checks.push({ text: `${noStudentResults} result(s) belong to a student whose profile no longer exists.`, tab: "results" });
     }
-    if (untitled) issues.push(`${untitled} quiz(zes) have no name.`);
-    if (emptyQuizzes) issues.push(`${emptyQuizzes} quiz(zes) have no questions.`);
-    if (unknownTeacher) issues.push(`${unknownTeacher} quiz(zes) belong to an account that no longer exists.`);
-    if (hiddenQuizzes) issues.push(`${hiddenQuizzes} quiz(zes) are hidden from students.`);
-
-    const phantomProfiles = users.filter((u) => u.id && !looksLikeAuthUid(u.id)).length;
-    if (phantomProfiles) {
-        issues.push(
-            `${phantomProfiles} profile document(s) have an ID that is not an account UID — no login can use them.`
-        );
+    if (untitled) checks.push({ text: `${untitled} quiz(zes) have no name.`, tab: "quizzes" });
+    if (emptyQuizzes) checks.push({ text: `${emptyQuizzes} quiz(zes) have no questions.`, tab: "quizzes" });
+    if (unknownTeacher) {
+        checks.push({ text: `${unknownTeacher} quiz(zes) belong to an account that no longer exists.`, tab: "quizzes" });
     }
+    if (hiddenQuizzes) checks.push({ text: `${hiddenQuizzes} quiz(zes) are hidden from students.`, tab: "quizzes" });
 
-    return `
-        <div class="stat-grid">
-            ${stats
-                .map(
-                    ([label, value]) => `
-                    <div class="stat">
-                        <span class="stat-value">${escapeHtml(String(value))}</span>
-                        <span class="stat-label">${escapeHtml(label)}</span>
-                    </div>`
-                )
-                .join("")}
-        </div>
-        <h3 class="section-title">Data health</h3>
-        ${
-            issues.length
-                ? `<ul class="issues">${issues.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>`
-                : '<p class="empty">Nothing looks wrong.</p>'
-        }
-        ${
-            orphaned
-                ? `<p class="muted small">
-                       ${orphaned} result(s) lost both their student profile and their quiz — nothing can
-                       display them any more.
-                   </p>
-                   <button class="btn btn-ghost btn-small btn-danger" type="button" id="cleanup-orphans">
-                       Delete ${orphaned} orphaned result(s)
-                   </button>`
-                : ""
-        }
-    `;
+    const cleanup = orphaned
+        ? `<p class="muted small">
+               ${orphaned} result(s) lost both their student profile and their quiz — nothing can display them.
+           </p>
+           <button class="btn btn-ghost btn-small btn-danger" type="button" id="cleanup-orphans">
+               Delete ${orphaned} orphaned result(s)
+           </button>`
+        : "";
+
+    return `${statCards(stats)}${overviewPanels({ variant: "coordinator", checks, extra: cleanup })}`;
 }
 
 /**
@@ -234,47 +311,32 @@ export function accountsOverviewHtml({ users, invites }) {
     const flagged = users.filter((u) => needsRepair(u).bad);
     const phantomProfiles = users.filter((u) => u.id && !looksLikeAuthUid(u.id)).length;
     const byRole = (value) => users.filter((u) => u.Role === value).length;
+    const admins = users.filter((u) => u.Role === 3 || u.Admin === true).length;
+    const activeInvites = invites.filter((i) => inviteStatus(i) === "active").length;
 
     const stats = [
         ["Users", users.length],
         ["Students", byRole(0)],
         ["Teachers", byRole(1)],
         ["Coordinators", byRole(2)],
-        ["Admins", byRole(3)],
-        ["Needs attention", flagged.length],
-        ["Active invites", invites.filter((i) => inviteStatus(i) === "active").length]
+        ["Admins", admins],
+        ["Active invites", activeInvites],
+        ["Needs a fix", flagged.length, flagged.length ? "warn" : ""]
     ];
 
-    const issues = [];
-    if (flagged.length) issues.push(`${flagged.length} account(s) need a role or username fix.`);
+    const checks = [];
+    if (flagged.length) checks.push({ text: `${flagged.length} account(s) need a role or username fix.`, tab: "pending" });
     if (phantomProfiles) {
-        issues.push(
-            `${phantomProfiles} profile document(s) have an ID that is not an account UID — no login can use them.`
-        );
+        checks.push({
+            text: `${phantomProfiles} profile document(s) have an ID that is not an account UID — no login can use them.`,
+            tab: "users"
+        });
+    }
+    if (admins === 0) {
+        checks.push({ text: "No account is marked as an administrator.", tab: "users" });
     }
 
-    return `
-        <div class="stat-grid">
-            ${stats
-                .map(
-                    ([label, value]) => `
-                    <div class="stat">
-                        <span class="stat-value">${escapeHtml(String(value))}</span>
-                        <span class="stat-label">${escapeHtml(label)}</span>
-                    </div>`
-                )
-                .join("")}
-        </div>
-        <h3 class="section-title">Account health</h3>
-        ${
-            issues.length
-                ? `<ul class="issues">${issues.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>`
-                : '<p class="empty">Nothing looks wrong.</p>'
-        }
-        <p class="muted small">
-            Quizzes, results and student progress belong to the academic coordinator.
-        </p>
-    `;
+    return `${statCards(stats)}${overviewPanels({ variant: "admin", checks })}`;
 }
 
 const ROLE_OPTIONS = [
@@ -451,6 +513,151 @@ export function pendingTableHtml({ users, editingUid = null }) {
     `;
 }
 
+// ---------------------------------------------------------------------------
+// Logins (Firebase Authentication accounts)
+// ---------------------------------------------------------------------------
+
+const PROVIDER_LABEL = {
+    password: "email",
+    "google.com": "Google",
+    "apple.com": "Apple",
+    phone: "phone"
+};
+
+function isoText(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime())
+        ? "—"
+        : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Date only: the time is in the tooltip, and the column stays narrow. */
+function isoDate(value) {
+    if (!value) return "—";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "—" : date.toLocaleDateString(undefined, { dateStyle: "medium" });
+}
+
+function providerText(providers) {
+    const labels = (providers ?? []).map((id) => PROVIDER_LABEL[id] ?? id);
+    return labels.length ? labels.join(", ") : "unknown";
+}
+
+function loginName(row) {
+    return String(row?.profile?.Username ?? "").trim() || row?.email || String(row?.uid ?? "").slice(0, 8) || "this account";
+}
+
+/** The uid is only a tie-breaker for the admin; the username is the identity. */
+function shortUid(uid) {
+    const value = String(uid ?? "");
+    return value.length > 10 ? `${value.slice(0, 10)}…` : value;
+}
+
+function loginEmailEditorHtml(row) {
+    const uid = escapeHtml(row.uid);
+    return `
+        <tr class="editor-row">
+            <td colspan="6">
+                <form class="user-editor" data-login-email-form="${uid}" novalidate>
+                    <p class="small">
+                        Change the sign-in address of <strong>${escapeHtml(loginName(row))}</strong>.
+                        The new address stays unverified until they confirm it, and the old address stops working.
+                    </p>
+                    <div class="field">
+                        <label for="login-email-${uid}">New email</label>
+                        <input id="login-email-${uid}" name="email" type="email" required
+                               placeholder="${escapeHtml(row.email || "name@school.edu")}" autocomplete="off" />
+                    </div>
+                    <div class="form-actions">
+                        <button class="btn btn-small" type="submit">Save email</button>
+                        <button class="btn btn-ghost btn-small" type="button" data-cancel-login-email>Cancel</button>
+                    </div>
+                </form>
+            </td>
+        </tr>
+    `;
+}
+
+/**
+ * Authentication accounts, merged with their profile. `lockedUid` is the
+ * signed-in admin — the function refuses to disable or delete that account, so
+ * its buttons start disabled here rather than failing on click.
+ */
+export function loginsTableHtml({ logins, query = "", emailEditUid = null, lockedUid = "" }) {
+    const needle = query.trim().toLowerCase();
+    const all = logins ?? [];
+    const filtered = all.filter((row) => {
+        if (!needle) return true;
+        return [row.profile?.Username, row.email, row.displayName, row.uid]
+            .map((value) => String(value ?? "").toLowerCase())
+            .some((value) => value.includes(needle));
+    });
+
+    if (filtered.length === 0) {
+        return `<p class="empty">${needle ? "No logins match that search." : "No logins yet."}</p>`;
+    }
+
+    const rows = filtered
+        .map((row) => {
+            const role = roleInfo(row.profile);
+            const editing = emailEditUid === row.uid;
+            const self = row.uid === lockedUid;
+            const uid = escapeHtml(row.uid);
+
+            return `
+                <tr${editing ? ' class="is-editing"' : ""}>
+                    <td>
+                        <strong>${escapeHtml(loginName(row))}</strong>
+                        <br /><code class="mono small" title="${escapeHtml(row.uid)}">${escapeHtml(shortUid(row.uid))}</code>
+                    </td>
+                    <td data-l="Email">
+                        ${escapeHtml(row.email || "—")}
+                        <br />
+                        <span class="tag ${row.emailVerified ? "tag-taken" : "tag-warn"}">${
+                            row.emailVerified ? "Verified" : "Unverified"
+                        }</span>
+                        <span class="small muted">${escapeHtml(providerText(row.providers))}</span>
+                    </td>
+                    <td data-l="Role"><span class="tag ${role.cls}">${escapeHtml(role.label)}</span></td>
+                    <td data-l="Status">${
+                        row.disabled
+                            ? '<span class="tag tag-warn">Disabled</span>'
+                            : '<span class="tag tag-new">Enabled</span>'
+                    }</td>
+                    <td data-l="Last sign-in" class="muted small" title="${escapeHtml(isoText(row.lastSignIn))}">${escapeHtml(
+                        isoDate(row.lastSignIn)
+                    )}</td>
+                    <td class="row-actions">
+                        <button class="btn btn-ghost btn-small" type="button" data-reset-link="${uid}">Reset link</button>
+                        <button class="btn btn-ghost btn-small" type="button" data-toggle-login="${uid}"
+                                data-disabled="${row.disabled ? "true" : "false"}"${self ? " disabled" : ""}>${
+                                    row.disabled ? "Enable" : "Disable"
+                                }</button>
+                        <button class="btn btn-ghost btn-small" type="button" data-login-email="${uid}">Email</button>
+                        <button class="btn btn-ghost btn-small" type="button" data-signout-login="${uid}">Sign out</button>
+                        <button class="btn btn-ghost btn-small btn-danger" type="button"
+                                data-delete-login="${uid}"${self ? " disabled" : ""}>Delete</button>
+                    </td>
+                </tr>
+                ${editing ? loginEmailEditorHtml(row) : ""}
+            `;
+        })
+        .join("");
+
+    return `
+        <div class="table-scroll">
+            <table class="table table-actions-wrap">
+                <thead>
+                    <tr><th>Account</th><th>Email</th><th>Role</th><th>Status</th><th>Signed in</th><th></th></tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        </div>
+        <p class="muted small">${filtered.length} of ${all.length} login(s).</p>
+    `;
+}
+
 export function quizzesAdminHtml({ quizzes, questionCounts, attemptsByQuiz, usersById }) {
     if (quizzes.length === 0) {
         return '<p class="empty">No quizzes exist yet.</p>';
@@ -471,12 +678,6 @@ export function quizzesAdminHtml({ quizzes, questionCounts, attemptsByQuiz, user
                     <td class="row-actions">
                         <button class="btn btn-ghost btn-small" type="button" data-quiz-results="${escapeHtml(quiz.id)}">Results</button>
                         <a class="btn btn-ghost btn-small" href="#/quiz-editor?quizId=${encodeURIComponent(quiz.id)}">Edit</a>
-                        <button class="btn btn-ghost btn-small" type="button"
-                                data-official="${escapeHtml(quiz.id)}"
-                                data-next-official="${quizIsOfficial(quiz) ? "0" : "1"}"
-                                data-quiz-label="${escapeHtml(quizName(quiz))}">${
-                                    quizIsOfficial(quiz) ? "Unmark official" : "Mark official"
-                                }</button>
                         <button class="btn btn-ghost btn-small btn-danger" type="button"
                                 data-delete-quiz="${escapeHtml(quiz.id)}"
                                 data-quiz-label="${escapeHtml(quizName(quiz))}"
@@ -666,8 +867,13 @@ export function mount(root, ctx) {
         versionLoaded: false,
         versionLoading: false,
         versionError: null,
-        notice: null,
-        actionError: null,
+        // Authentication accounts are loaded separately: they need the callable.
+        logins: null,
+        loginsLoading: false,
+        loginsError: null,
+        loginsTruncated: false,
+        loginQuery: "",
+        emailEditUid: null,
         loading: true,
         error: null
     };
@@ -690,9 +896,8 @@ export function mount(root, ctx) {
     /** Tab counters, so the sidebar says how much is behind each section. */
     const tabCount = (id) => {
         if (state.loading || state.error) return null;
-        if (id === "users") return state.users.length;
+        // Only "Needs attention" is a notification: the other tabs just hold lists.
         if (id === "pending") return state.users.filter((user) => needsRepair(user).bad).length;
-        if (id === "invites") return state.invites.filter((invite) => inviteStatus(invite) === "active").length;
         return null;
     };
 
@@ -711,36 +916,22 @@ export function mount(root, ctx) {
         }).join("");
     };
 
-    const statusBlock = () => {
-        if (state.actionError) return `<p class="alert error" role="alert">${escapeHtml(state.actionError)}</p>`;
-        if (state.notice) return `<p class="alert ok" role="status">${escapeHtml(state.notice)}</p>`;
-        return "";
-    };
-
-    /** Sets panel content with the status banner on top. */
+    /** Sets the panel content. Action feedback goes to a toast, not the layout. */
     const paint = (html) => {
-        panel.innerHTML = statusBlock() + html;
+        panel.innerHTML = html;
     };
 
-    const setNotice = (text) => {
-        state.notice = text;
-        state.actionError = null;
-    };
+    const setNotice = (text) => showToast(text, { type: "ok" });
 
-    const setActionError = (text) => {
-        state.actionError = text;
-        state.notice = null;
-    };
+    const setActionError = (text) => showToast(text, { type: "error" });
 
-    /** Shared write path: clears status, runs the mutation, reloads, reports. */
+    /** Shared write path: runs the mutation, reloads, reports in a toast. */
     const runAction = async (label, action) => {
-        state.notice = null;
-        state.actionError = null;
         try {
             const result = await action();
             setNotice(result || `${label} saved.`);
             state.editingUid = null;
-            await load({ keepStatus: true });
+            await load();
         } catch (error) {
             console.error(`${label} failed`, error);
             setActionError(`${label} failed: ${describeDataError(error)}`);
@@ -773,7 +964,7 @@ export function mount(root, ctx) {
                     bindInviteRows(list);
                 } catch (error) {
                     console.error("Reset invite failed", error);
-                    window.alert(describeDataError(error));
+                    setActionError(describeDataError(error));
                     button.disabled = false;
                     button.textContent = "Reset";
                 }
@@ -794,12 +985,41 @@ export function mount(root, ctx) {
                     bindInviteRows(list);
                 } catch (error) {
                     console.error("Delete invite failed", error);
-                    window.alert(describeDataError(error));
+                    setActionError(describeDataError(error));
                     button.disabled = false;
                     button.textContent = "Delete";
                 }
             });
         });
+    };
+
+    /** A real modal, so the link never gets pushed into the page layout. */
+    const showInviteDialog = (code) => {
+        const link = inviteLink(code);
+        const { dialog } = openDialog({
+            title: "Teacher invite created",
+            bodyHtml: `
+                <p class="muted small">
+                    Send this link to the teacher. It works once, and the code is
+                    <code class="mono">${escapeHtml(code)}</code>.
+                </p>
+                <input class="invite-link" type="text" readonly value="${escapeHtml(link)}" data-invite-input />
+            `,
+            actions: [
+                {
+                    label: "Copy link",
+                    onClick: async ({ button }) => {
+                        if (!(await copyText(link))) return;
+                        button.textContent = "Copied";
+                        setTimeout(() => (button.textContent = "Copy link"), 1500);
+                    }
+                }
+            ]
+        });
+
+        const input = dialog.querySelector("[data-invite-input]");
+        input?.focus();
+        input?.select();
     };
 
     const renderInvites = () => {
@@ -833,8 +1053,6 @@ export function mount(root, ctx) {
                 <button class="btn" type="submit">Create invite</button>
             </form>
 
-            <p class="alert ok hidden" id="created" role="status"></p>
-
             <h3 class="section-title">Existing invites</h3>
             <div id="invites-host">${invitesTableHtml(state.invites, state.usersById)}</div>
         `;
@@ -842,7 +1060,6 @@ export function mount(root, ctx) {
         const form = panel.querySelector("#invite-form");
         const errorBox = form.querySelector(".alert.error");
         const submit = form.querySelector("button[type=submit]");
-        const created = panel.querySelector("#created");
         const list = panel.querySelector("#invites-host");
 
         form.addEventListener("submit", async (event) => {
@@ -858,10 +1075,7 @@ export function mount(root, ctx) {
                     note: form.note.value
                 });
 
-                const link = inviteLink(code);
-                created.innerHTML = `Invite <code class="mono">${escapeHtml(code)}</code> created.
-                    <br /><input class="invite-link" type="text" readonly value="${escapeHtml(link)}" />`;
-                created.classList.remove("hidden");
+                showInviteDialog(code);
 
                 form.reset();
                 form.hours.value = "24";
@@ -878,12 +1092,6 @@ export function mount(root, ctx) {
             }
         });
 
-        created.addEventListener("focusin", (event) => {
-            if (event.target instanceof HTMLInputElement && event.target.classList.contains("invite-link")) {
-                event.target.select();
-            }
-        });
-
         bindInviteRows(list);
     };
 
@@ -892,8 +1100,6 @@ export function mount(root, ctx) {
         host.querySelectorAll("[data-edit-uid]").forEach((button) => {
             button.addEventListener("click", () => {
                 state.editingUid = state.editingUid === button.dataset.editUid ? null : button.dataset.editUid;
-                state.notice = null;
-                state.actionError = null;
                 renderPanel();
             });
         });
@@ -1226,6 +1432,281 @@ export function mount(root, ctx) {
         });
     };
 
+    // ---------------------------------------------------------------------
+    // Logins tab: the only calls that leave Firestore, handled by the
+    // `adminAccounts` Cloud Function (Admin SDK).
+    // ---------------------------------------------------------------------
+
+    const loginLabel = (uid) => loginName(state.logins?.find((row) => row.uid === uid));
+
+    /** A real modal, so the link never gets pushed into the page layout. */
+    const showResetLinkDialog = ({ email, link }) => {
+        const { dialog } = openDialog({
+            title: "Password reset link",
+            bodyHtml: `
+                <p class="muted small">
+                    For <strong>${escapeHtml(email)}</strong>. Single use, and it expires in about an hour.
+                    Nothing was emailed — send this link to the account holder; when they open it,
+                    Firebase asks them to choose a new password.
+                </p>
+                <input class="invite-link" type="text" readonly value="${escapeHtml(link)}" data-reset-input />
+            `,
+            actions: [
+                {
+                    label: "Copy link",
+                    onClick: async ({ button }) => {
+                        if (!(await copyText(link))) return;
+                        button.textContent = "Copied";
+                        setTimeout(() => (button.textContent = "Copy link"), 1500);
+                    }
+                }
+            ]
+        });
+
+        const input = dialog.querySelector("[data-reset-input]");
+        input?.focus();
+        input?.select();
+    };
+
+    /** Profiles with no Authentication account — only meaningful on a complete list. */
+    const orphanProfilesNote = () => {
+        if (state.loginsTruncated) return "";
+        const uids = new Set((state.logins ?? []).map((row) => row.uid));
+        const orphans = state.users.filter((user) => !uids.has(user.id));
+        if (orphans.length === 0) return "";
+        return `<p class="muted small">
+            ${orphans.length} profile document(s) have no login — see “Needs attention”.
+        </p>`;
+    };
+
+    const loadLogins = async ({ notice = "" } = {}) => {
+        state.loginsLoading = true;
+        state.loginsError = null;
+        if (notice) setNotice(notice);
+        if (state.tab === "logins") renderPanel();
+
+        try {
+            const data = await fetchLogins();
+            state.logins = data.users ?? [];
+            state.loginsTruncated = Boolean(data.truncated);
+        } catch (error) {
+            console.error("Loading logins failed", error);
+            state.loginsError = describeAdminError(error);
+            state.logins = null;
+        } finally {
+            state.loginsLoading = false;
+            // The tab badge is derived from state, so refresh it with the list.
+            if (state.tab === "logins") {
+                renderTabs();
+                renderPanel();
+            }
+        }
+    };
+
+    const bindLoginActions = (host) => {
+        host.querySelectorAll("[data-reset-link]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const uid = button.dataset.resetLink;
+                button.disabled = true;
+                button.textContent = "Working…";
+                try {
+                    const result = await createResetLink(uid, window.location.origin);
+                    showResetLinkDialog(result);
+                } catch (error) {
+                    console.error("Reset link failed", error);
+                    setActionError(describeAdminError(error));
+                } finally {
+                    button.disabled = false;
+                    button.textContent = "Reset link";
+                }
+            });
+        });
+
+        host.querySelectorAll("[data-toggle-login]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const uid = button.dataset.toggleLogin;
+                const disable = button.dataset.disabled !== "true";
+                const name = loginLabel(uid);
+                const question = disable
+                    ? `Disable sign-in for “${name}”?\n\n` +
+                      "Devices that already have a session keep it until it expires (up to an hour)."
+                    : `Let “${name}” sign in again?`;
+                if (!window.confirm(question)) return;
+
+                button.disabled = true;
+                button.textContent = "Working…";
+                try {
+                    await setLoginDisabled(uid, disable);
+                    await loadLogins({ notice: `Sign-in ${disable ? "disabled" : "enabled"} for “${name}”.` });
+                } catch (error) {
+                    console.error("Changing sign-in status failed", error);
+                    setActionError(describeAdminError(error));
+                    renderPanel();
+                }
+            });
+        });
+
+        host.querySelectorAll("[data-signout-login]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const uid = button.dataset.signoutLogin;
+                const name = loginLabel(uid);
+                if (!window.confirm(`Sign “${name}” out on all devices? Their password is unchanged.`)) return;
+
+                button.disabled = true;
+                button.textContent = "Working…";
+                try {
+                    await revokeLoginSessions(uid);
+                    await loadLogins({ notice: `Signed “${name}” out everywhere.` });
+                } catch (error) {
+                    console.error("Sign out failed", error);
+                    setActionError(describeAdminError(error));
+                    renderPanel();
+                }
+            });
+        });
+
+        host.querySelectorAll("[data-login-email]").forEach((button) => {
+            button.addEventListener("click", () => {
+                const uid = button.dataset.loginEmail;
+                state.emailEditUid = state.emailEditUid === uid ? null : uid;
+                renderPanel();
+            });
+        });
+
+        host.querySelectorAll("[data-cancel-login-email]").forEach((button) => {
+            button.addEventListener("click", () => {
+                state.emailEditUid = null;
+                renderPanel();
+            });
+        });
+
+        host.querySelectorAll("[data-login-email-form]").forEach((form) => {
+            form.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const uid = form.dataset.loginEmailForm;
+                const email = form.email.value.trim();
+                if (!email || !form.email.checkValidity()) {
+                    setActionError("Enter a valid email address first.");
+                    renderPanel();
+                    return;
+                }
+
+                const submit = form.querySelector("button[type=submit]");
+                submit.disabled = true;
+                submit.textContent = "Saving…";
+                try {
+                    const result = await changeLoginEmail(uid, email);
+                    state.emailEditUid = null;
+                    // The profile document mirrors the address, so refresh both lists.
+                    await load();
+                    await loadLogins({
+                        notice: `Sign-in email changed to ${result.email}. It stays unverified until they confirm it.`
+                    });
+                } catch (error) {
+                    console.error("Changing login email failed", error);
+                    setActionError(describeAdminError(error));
+                    renderPanel();
+                }
+            });
+        });
+
+        host.querySelectorAll("[data-delete-login]").forEach((button) => {
+            button.addEventListener("click", async () => {
+                const uid = button.dataset.deleteLogin;
+                const name = loginLabel(uid);
+                const confirmed = window.confirm(
+                    `Delete the login for “${name}”?\n\n` +
+                        "The Authentication account and its profile document are removed. Their results stay, " +
+                        "and any quiz they created becomes orphaned.\n\n" +
+                        "The person can sign up again afterwards. This cannot be undone."
+                );
+                if (!confirmed) return;
+
+                button.disabled = true;
+                button.textContent = "Deleting…";
+                try {
+                    await removeLogin(uid);
+                    state.emailEditUid = null;
+                    await load();
+                    await loadLogins({ notice: `Deleted the login for “${name}”.` });
+                } catch (error) {
+                    console.error("Deleting the login failed", error);
+                    setActionError(describeAdminError(error));
+                    renderPanel();
+                }
+            });
+        });
+    };
+
+    const renderLogins = () => {
+        const header = `
+            <h1>Logins</h1>
+            <p class="muted small">
+                Every Firebase Authentication account, including accounts that have no profile document.
+                These actions run on the server with the Admin SDK — the browser SDK cannot change
+                another person's login.
+            </p>
+            <ul class="login-legend">
+                <li><strong>Reset link</strong> creates a one-time URL. You send it to the person; they open it and choose a new password themselves. Nothing is emailed, and you never see the password.</li>
+                <li><strong>Disable</strong> blocks sign-in without deleting anything — <strong>Enable</strong> undoes it.</li>
+                <li><strong>Email</strong> changes the address on the login. <strong>Sign out</strong> ends their sessions everywhere.</li>
+                <li><strong>Delete</strong> removes the login and its profile document permanently.</li>
+            </ul>
+        `;
+
+        if (state.loginsError) {
+            paint(`
+                ${header}
+                <p class="alert error" role="alert">${escapeHtml(state.loginsError)}</p>
+                <button class="btn btn-ghost btn-small" type="button" data-reload-logins>Try again</button>
+            `);
+            panel.querySelector("[data-reload-logins]").addEventListener("click", () => loadLogins());
+            return;
+        }
+
+        if (!state.logins) {
+            paint(`${header}<p class="muted">Loading…</p>`);
+            if (!state.loginsLoading) loadLogins();
+            return;
+        }
+
+        paint(`
+            ${header}
+            <div class="filter-row">
+                <label for="login-search" class="muted small">Search</label>
+                <input id="login-search" type="search" placeholder="Username, email or uid"
+                       value="${escapeHtml(state.loginQuery)}" />
+                <button class="btn btn-ghost btn-small" type="button" data-reload-logins>Refresh</button>
+            </div>
+            <div id="logins-host"></div>
+            ${orphanProfilesNote()}
+            ${
+                state.loginsTruncated
+                    ? '<p class="muted small">There are more accounts than are listed here; narrow the search.</p>'
+                    : ""
+            }
+        `);
+
+        const host = panel.querySelector("#logins-host");
+        const paintLogins = () => {
+            host.innerHTML = loginsTableHtml({
+                logins: state.logins,
+                query: state.loginQuery,
+                emailEditUid: state.emailEditUid,
+                lockedUid: session.user.uid
+            });
+            bindLoginActions(host);
+        };
+
+        paintLogins();
+        panel.querySelector("#login-search").addEventListener("input", (event) => {
+            state.loginQuery = event.target.value;
+            // Only the table re-renders, so the caret keeps its place.
+            paintLogins();
+        });
+        panel.querySelector("[data-reload-logins]").addEventListener("click", () => loadLogins());
+    };
+
     const renderPanel = () => {        if (state.loading) {
             panel.innerHTML = '<p class="muted">Loading…</p>';
             return;
@@ -1292,6 +1773,10 @@ export function mount(root, ctx) {
                 return;
             }
 
+            case "logins":
+                renderLogins();
+                return;
+
             case "pending":
                 paint(`<h1>Needs attention</h1>${pendingTableHtml({
                     users: state.users,
@@ -1322,13 +1807,9 @@ export function mount(root, ctx) {
         renderPanel();
     });
 
-    const load = async ({ keepStatus = false } = {}) => {
+    const load = async () => {
         state.loading = true;
         state.error = null;
-        if (!keepStatus) {
-            state.notice = null;
-            state.actionError = null;
-        }
         renderPanel();
 
         try {
@@ -1357,3 +1838,4 @@ export function mount(root, ctx) {
     renderTabs();
     load();
 }
+

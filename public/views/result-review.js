@@ -1,5 +1,6 @@
 import { escapeHtml } from "../html.js";
 import { homeRoute, ROLE, canSeeEveryone } from "../session.js";
+import { showToast } from "../toast.js";
 import {
     REPORT_REASONS,
     answerCredit,
@@ -589,7 +590,6 @@ function mountReportForm(root, result) {
             <input id="report-note" type="text" maxlength="300" placeholder="Which question?" />
         </div>
         <p class="alert error hidden" role="alert"></p>
-        <p class="alert ok hidden" role="status"></p>
         <div class="form-actions">
             <button class="btn btn-small" type="button" id="report-send">Send report</button>
         </div>
@@ -602,17 +602,14 @@ function mountReportForm(root, result) {
     const select = card.querySelector("#report-reason");
     const note = card.querySelector("#report-note");
     const errorBox = card.querySelector(".alert.error");
-    const okBox = card.querySelector(".alert.ok");
     const button = card.querySelector("#report-send");
 
     button.addEventListener("click", async () => {
         button.disabled = true;
         errorBox.classList.add("hidden");
-        okBox.classList.add("hidden");
         try {
             await reportQuiz(result, { reason: select.value, note: note.value });
-            okBox.textContent = "Report sent. The academic coordinator will look at it.";
-            okBox.classList.remove("hidden");
+            showToast("Report sent. The academic coordinator will look at it.", { type: "ok" });
             button.textContent = "Report sent";
         } catch (error) {
             console.error("Sending the report failed", error);

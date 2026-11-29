@@ -1,4 +1,5 @@
 import { auth } from "../firebase.js";
+import { showToast } from "../toast.js";
 import { sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-auth.js";
 
 function sendError(error) {
@@ -30,7 +31,6 @@ export function mount(root) {
                 </div>
 
                 <p class="alert error hidden" role="alert"></p>
-                <p class="alert ok hidden" role="status"></p>
                 <button class="btn" type="submit">Send reset link</button>
             </form>
 
@@ -42,7 +42,6 @@ export function mount(root) {
 
     const form = root.querySelector("form");
     const errorBox = root.querySelector(".alert.error");
-    const okBox = root.querySelector(".alert.ok");
     const submitButton = form.querySelector("button[type=submit]");
 
     form.addEventListener("submit", async (event) => {
@@ -56,7 +55,6 @@ export function mount(root) {
         }
 
         errorBox.classList.add("hidden");
-        okBox.classList.add("hidden");
         submitButton.disabled = true;
         submitButton.textContent = "Sending…";
 
@@ -64,10 +62,10 @@ export function mount(root) {
             // The continue URL must be on an authorised domain; our own origin
             // always is, and it sends the user back here after a reset.
             await sendPasswordResetEmail(auth, email, { url: `${window.location.origin}/` });
-            okBox.textContent =
-                `A reset link has been sent to ${email}. It opens a Firebase-hosted page where you ` +
-                "set a new password, then returns you here. Check your inbox and spam folder.";
-            okBox.classList.remove("hidden");
+            showToast(
+                `A reset link has been sent to ${email}. It opens a Firebase-hosted page where you set a new password, then returns you here. Check your inbox and spam folder.`,
+                { type: "ok", timeout: 9000 }
+            );
             form.reset();
         } catch (error) {
             errorBox.textContent = sendError(error);

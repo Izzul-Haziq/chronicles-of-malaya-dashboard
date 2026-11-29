@@ -1,5 +1,6 @@
 import { escapeHtml } from "../html.js";
 import { canSeeEveryone, homeRoute } from "../session.js";
+import { showToast } from "../toast.js";
 import {
     MAX_ATTEMPTS,
     MAX_QUESTIONS,
@@ -9,7 +10,9 @@ import {
     fetchQuizDoc,
     fetchQuizQuestions,
     quizAttemptLimit,
+    quizIsOfficial,
     saveQuizQuestions,
+    setQuizOfficial,
     updateQuizDoc
 } from "../data.js";
 
@@ -134,6 +137,7 @@ export function mount(root, ctx) {
         existingIds: [],
         visible: true,
         attemptLimit: 0,
+        official: false,
         loading: Boolean(quizId)
     };
 
@@ -171,6 +175,23 @@ export function mount(root, ctx) {
                     </p>
                 </div>
 
+                ${
+                    // `official` is coordinator-only in the rules, so the control
+                    // only exists for them; a teacher never sees it.
+                    session.isCoordinator
+                        ? `<div class="field">
+                    <label class="check-row">
+                        <input id="quiz-official" type="checkbox" />
+                        <span>Official chapter quiz</span>
+                    </label>
+                    <p class="muted small">
+                        Offered to <strong>every</strong> student, not just the classes that joined the owner.
+                        The dashboard reads the same <code class="mono">official</code> field.
+                    </p>
+                </div>`
+                        : ""
+                }
+
                 <div class="field">
                     <label for="quiz-attempts">Attempts allowed per student</label>
                     <input id="quiz-attempts" type="number" min="0" max="${MAX_ATTEMPTS}" step="1"
@@ -197,6 +218,7 @@ export function mount(root, ctx) {
     const status = root.querySelector("#editor-status");
     const nameInput = root.querySelector("#quiz-name");
     const visibleInput = root.querySelector("#quiz-visible");
+    const officialInput = root.querySelector("#quiz-official");
     const attemptsInput = root.querySelector("#quiz-attempts");
     const questionsHost = root.querySelector("#questions");
     const errorBox = root.querySelector(".alert.error");
@@ -232,6 +254,7 @@ export function mount(root, ctx) {
     const readForm = () => {
         state.name = nameInput.value;
         state.visible = visibleInput.checked;
+        if (officialInput) state.official = officialInput.checked;
         state.attemptLimit = clampAttemptLimit(attemptsInput.value);
 
         state.questions.forEach((question, index) => {
@@ -397,6 +420,11 @@ export function mount(root, ctx) {
             }
 
             await saveQuizQuestions(id, state.questions, state.existingIds);
+            // Separate write: the rules do not allow `official` on create, and
+            // only a coordinator may set it on update.
+            if (officialInput) await setQuizOfficial(id, state.official);
+
+            showToast(quizId ? "Quiz saved." : "Quiz created.", { type: "ok" });
 
             if (!quizId) {
                 // A brand-new quiz goes straight back into its own editor, where
@@ -438,12 +466,14 @@ export function mount(root, ctx) {
 
             state.name = quiz.name ?? "";
             state.visible = quiz.visible !== false;
+            state.official = quizIsOfficial(quiz);
             state.attemptLimit = quizAttemptLimit(quiz);
             state.questions = questions.length ? questions.map(fromDoc) : [blankQuestion()];
             state.existingIds = questions.map((question) => question.id);
 
             nameInput.value = state.name;
             visibleInput.checked = state.visible;
+            if (officialInput) officialInput.checked = state.official;
             attemptsInput.value = state.attemptLimit > 0 ? String(state.attemptLimit) : "";
 
             // Editing someone else's quiz is a coordinator path; say so plainly.

@@ -71,7 +71,7 @@ export async function fetchOfficialQuizzes() {
         );
 }
 
-/** Admin only (enforced by the rules). Leaves `updated_at` alone on purpose. */
+/** Coordinator only (enforced by the rules: a teacher may not touch `official`). */
 export async function setQuizOfficial(quizId, official) {
     await updateDoc(doc(db, "quizzes", quizId), { official: Boolean(official) });
 }

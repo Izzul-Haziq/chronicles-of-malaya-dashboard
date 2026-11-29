@@ -1,5 +1,6 @@
 import { escapeHtml } from "../html.js";
 import { takeFlash } from "../flash.js";
+import { showToast } from "../toast.js";
 import { rememberTab, restoreTab, syncPageUrl } from "../tabs.js";
 import { pagerHtml, sortHeader, sortOptionsHtml, sortResults } from "../tables.js";
 import {
@@ -99,12 +100,12 @@ export function classesTableHtml({ teacherIds, profiles, uid = "" }) {
         .map((teacherId) => {
             const profile = profiles.get(teacherId);
             const name = String(profile?.Username ?? "").trim() || "(unknown teacher)";
-            // A report per class, because a student in two classes wants the
+            // A progress link per class, because a student in two classes wants the
             // results their teacher actually set.
             const report = uid
                 ? `<a class="btn btn-ghost btn-small" href="#/report/student?uid=${encodeURIComponent(
                       uid
-                  )}&teacherId=${encodeURIComponent(teacherId)}">Report</a>`
+                  )}&teacherId=${encodeURIComponent(teacherId)}">Progress</a>`
                 : "";
             return `
                 <tr>
@@ -310,6 +311,9 @@ export function studentResultsHtml({
 export function mount(root, ctx) {
     const { session } = ctx;
     const flash = takeFlash();
+    // A message carried over from another page (e.g. the signup flow) is shown
+    // in the same corner as every other action result.
+    if (flash) showToast(flash, { type: "ok" });
     const initialTab = restoreTab(
         "student",
         "overview",
@@ -327,7 +331,6 @@ export function mount(root, ctx) {
         sort: { key: "submitted", dir: "desc" },
         page: 1,
         joinError: "",
-        joinOk: flash,
         loading: true,
         error: null
     };
@@ -338,25 +341,15 @@ export function mount(root, ctx) {
     /** Class quizzes that a teacher has published. */
     const classQuizzes = () => state.quizzes.filter((quiz) => quizIsVisible(quiz) && !quizIsOfficial(quiz));
 
-    const tabCount = (id) => {
-        if (state.loading || state.error) return null;
-        if (id === "quizzes") return state.official.length + classQuizzes().length;
-        if (id === "results") return state.results.length;
-        return null;
-    };
-
     // ---------------------------------------------------------------- markup
 
     const navHtml = () => `
         <nav class="tabs tabs-nav" id="student-tabs" aria-label="Student dashboard sections">
             ${TABS.map((tab) => {
                 const active = tab.id === state.tab;
-                const count = tabCount(tab.id);
                 return `
                     <button class="tab${active ? " is-active" : ""}" type="button" data-tab="${tab.id}"
-                            aria-current="${active ? "page" : "false"}">${escapeHtml(tab.label)}${
-                        count ? `<span class="tab-count">${count}</span>` : ""
-                    }</button>
+                            aria-current="${active ? "page" : "false"}">${escapeHtml(tab.label)}</button>
                 `;
             }).join("")}
         </nav>
@@ -400,7 +393,6 @@ export function mount(root, ctx) {
                            spellcheck="false" placeholder="e.g. PAMDVYQ" autocapitalize="characters" />
                 </div>
                 ${state.joinError ? `<p class="alert error" role="alert">${escapeHtml(state.joinError)}</p>` : ""}
-                ${state.joinOk ? `<p class="alert ok" role="status">${escapeHtml(state.joinOk)}</p>` : ""}
                 <button class="btn" type="submit">Join class</button>
             </form>
         </section>
@@ -492,15 +484,15 @@ export function mount(root, ctx) {
         const button = form.querySelector("button[type=submit]");
 
         state.joinError = "";
-        state.joinOk = "";
         button.disabled = true;
         button.textContent = "Joining…";
 
         try {
             const { already } = await joinClassByCode(input.value);
-            state.joinOk = already
-                ? "You are already in that class."
-                : "Class joined. Its quizzes now appear under Quizzes.";
+            showToast(
+                already ? "You are already in that class." : "Class joined. Its quizzes now appear under Quizzes.",
+                { type: "ok" }
+            );
             await load();
         } catch (error) {
             console.error("Join class failed", error);
@@ -544,10 +536,11 @@ export function mount(root, ctx) {
                 button.textContent = "Leaving…";
                 try {
                     await leaveClass(teacherId);
+                    showToast(`Left ${name}'s class.`, { type: "ok" });
                     await load();
                 } catch (error) {
                     console.error("Leave class failed", error);
-                    window.alert(describeDataError(error));
+                    showToast(describeDataError(error), { type: "error" });
                     button.disabled = false;
                     button.textContent = "Leave class";
                 }

@@ -2,9 +2,10 @@ import { escapeHtml } from "../html.js";
 import { session, reloadProfile, ownDashboardRoute } from "../session.js";
 import { createStudentProfile, describeDataError, updateOwnUsername } from "../data.js";
 import { clearPendingSignup, readPendingSignup } from "./signup.js";
+import { showToast } from "../toast.js";
 import { attachUsernameFeedback, cleanUsername, usernameProblem } from "../validate.js";
 
-const state = { error: null, notice: null };
+const state = { error: null };
 
 /**
  * What this account needs, given its profile:
@@ -26,7 +27,7 @@ export function accountState(profile) {
     return "ready";
 }
 
-export function profileFormHtml({ mode, username = "", email = "", error = "", notice = "" }) {
+export function profileFormHtml({ mode, username = "", email = "", error = "" }) {
     const isCreate = mode === "create";
 
     return `
@@ -53,7 +54,6 @@ export function profileFormHtml({ mode, username = "", email = "", error = "", n
                 </div>
 
                 <p class="alert error${error ? "" : " hidden"}" role="alert">${escapeHtml(error)}</p>
-                ${notice ? `<p class="alert ok" role="status">${escapeHtml(notice)}</p>` : ""}
                 <button class="btn" type="submit">${isCreate ? "Create my profile" : "Save username"}</button>
             </form>
 
@@ -113,8 +113,7 @@ function render() {
         mode,
         username: String(profile?.Username ?? ""),
         email: session.user?.email ?? "",
-        error: state.error ?? "",
-        notice: state.notice ?? ""
+        error: state.error ?? ""
     });
 
     attachUsernameFeedback(host.querySelector("#username"));
@@ -127,7 +126,6 @@ function render() {
         const problem = usernameProblem(username);
         if (problem) {
             state.error = problem;
-            state.notice = null;
             render();
             return;
         }
@@ -140,10 +138,10 @@ function render() {
         try {
             if (mode === "create") {
                 await createStudentProfile({ uid: session.user.uid, username, email: session.user.email });
-                state.notice = "Profile created.";
+                showToast("Profile created.", { type: "ok" });
             } else {
                 await updateOwnUsername(username);
-                state.notice = "Username saved.";
+                showToast("Username saved.", { type: "ok" });
             }
 
             await reloadProfile();
@@ -159,7 +157,6 @@ function render() {
                 error?.code === "permission-denied"
                     ? "Saving was refused. If your account is pending, an administrator must approve it first."
                     : describeDataError(error);
-            state.notice = null;
             render();
         }
     });
@@ -168,7 +165,6 @@ function render() {
 export function mount(root, ctx) {
     void ctx;
     state.error = null;
-    state.notice = null;
 
     // A teacher signup is mid-flight (the verification email landed here without
     // the invite in the URL). Send the user back to it rather than letting this

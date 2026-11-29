@@ -1,6 +1,7 @@
 import { auth } from "../firebase.js";
 import { escapeHtml } from "../html.js";
 import { setFlash } from "../flash.js";
+import { showToast } from "../toast.js";
 import { homeRoute, session, reloadProfile } from "../session.js";
 import {
     ClassCodeError,
@@ -39,7 +40,6 @@ const flow = {
     step: "loading",
     reason: "",
     error: "",
-    notice: "",
     warning: "",
     username: "",
     email: ""
@@ -101,7 +101,6 @@ function resetFlow({ code, mode, keepUsername = false }) {    Object.assign(flow
         step: mode === "student" ? "student-form" : "loading",
         reason: "",
         error: "",
-        notice: "",
         warning: "",
         username: keepUsername ? flow.username : "",
         email: keepUsername ? flow.email : ""
@@ -318,7 +317,6 @@ export function renderFormHtml({ code, invite, username = "", email = "" }) {
                 </div>
 
                 <p class="alert error hidden" role="alert"></p>
-                <p class="alert ok hidden" role="status"></p>
                 <button class="btn" type="submit">Create account</button>
             </form>
 
@@ -526,7 +524,6 @@ function bindForm(host) {
             const credential = await createUserWithEmailAndPassword(auth, email, password);
             await sendEmailVerification(credential.user, { url: `${window.location.origin}/` });
             flow.step = "verify";
-            flow.notice = "";
             render();
         } catch (error) {
             console.error("Teacher signup failed", error);
@@ -545,7 +542,6 @@ function renderVerify() {
             </p>
 
             <p class="alert error hidden" role="alert"></p>
-            <p class="alert ok hidden" role="status">${escapeHtml(flow.notice)}</p>
 
             <div class="form">
                 <button class="btn" type="button" id="verified">I've verified my email</button>
@@ -562,7 +558,6 @@ function renderVerify() {
 
 function bindVerify(host) {
     const errorBox = host.querySelector(".alert.error");
-    const okBox = host.querySelector(".alert.ok");
     const verifiedButton = host.querySelector("#verified");
     const resendButton = host.querySelector("#resend");
 
@@ -600,13 +595,11 @@ function bindVerify(host) {
 
     resendButton.addEventListener("click", async () => {
         errorBox.classList.add("hidden");
-        okBox.classList.add("hidden");
         resendButton.disabled = true;
 
         try {
             await sendEmailVerification(auth.currentUser, { url: `${window.location.origin}/` });
-            okBox.textContent = "Verification email sent again.";
-            okBox.classList.remove("hidden");
+            showToast("Verification email sent again.", { type: "ok" });
         } catch (error) {
             fail(signupError(error));
         } finally {
@@ -669,7 +662,6 @@ async function completeSignup(user) {
 
         if (!user.emailVerified) {
             flow.step = "verify";
-            flow.notice = "";
             render();
             return;
         }
