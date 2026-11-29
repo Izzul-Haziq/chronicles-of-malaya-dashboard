@@ -150,6 +150,11 @@ export function renderRoute() {
 
     document.title = `${route.title} · Chronicles of Malaya`;
     updateHeader();
+
+    // Signed-in pages reuse the landing page's game art. The landing view adds
+    // `is-landing` itself and the router calls its cleanup first, so the two
+    // never stack on the same page.
+    document.body.classList.toggle("is-dash", Boolean(session.user) && path !== "/");
 }
 
 function updateHeader() {

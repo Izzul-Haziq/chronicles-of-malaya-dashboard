@@ -1528,6 +1528,71 @@ button.qdot {
     font-display: swap;
 }
 
+/* ---------- Dashboard backdrop ----------
+   Signed-in pages reuse the landing page's game art — the same blur and scrim —
+   so the dashboards feel like the same product. Panels become glass so the art
+   stays visible behind them. */
+
+body.is-dash {
+    background: #101724;
+}
+
+body.is-dash::before,
+body.is-dash::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: -1;
+}
+
+body.is-dash::before {
+    inset: -32px;
+    background: url("./assets/hero.png") center / cover no-repeat;
+    filter: blur(4px) brightness(0.85) saturate(1.02);
+}
+
+body.is-dash::after {
+    background:
+        linear-gradient(
+            100deg,
+            rgba(11, 16, 26, 0.95) 0%,
+            rgba(11, 16, 26, 0.86) 32%,
+            rgba(11, 16, 26, 0.42) 60%,
+            rgba(11, 16, 26, 0.18) 100%
+        ),
+        linear-gradient(180deg, rgba(11, 16, 26, 0.2), rgba(11, 16, 26, 0.5));
+}
+
+@media (max-width: 899px) {
+    body.is-dash::after {
+        background: linear-gradient(180deg, rgba(11, 16, 26, 0.78) 0%, rgba(11, 16, 26, 0.88) 60%);
+    }
+}
+
+body.is-dash .topbar {
+    background: rgba(16, 23, 36, 0.7);
+    backdrop-filter: blur(10px);
+    border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+body.is-dash .card {
+    background: rgba(34, 45, 66, 0.6);
+    backdrop-filter: blur(14px);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+body.is-dash .stat,
+body.is-dash .check-panel,
+body.is-dash .shortcut-panel {
+    background: rgba(34, 45, 66, 0.45);
+    border-color: rgba(255, 255, 255, 0.09);
+}
+
+body.is-dash .footer {
+    border-top-color: rgba(255, 255, 255, 0.08);
+}
+
 /* Landing palette = the game's menu theme (gold #D9A441 on brown #7B4E22),
    scoped to .landing so the dashboards keep their teal action colour. */
 .landing {
@@ -2454,6 +2519,19 @@ body.is-landing .topbar {
     body {
         background: #fff !important;
         background-image: none !important;
+    }
+
+    /* The dashboard art is a screen effect; paper stays white. */
+    body::before,
+    body::after {
+        display: none !important;
+    }
+
+    body.is-dash .card {
+        background: #fff !important;
+        border-color: #d8d8d8 !important;
+        box-shadow: none !important;
+        backdrop-filter: none !important;
     }
 
     .topbar,

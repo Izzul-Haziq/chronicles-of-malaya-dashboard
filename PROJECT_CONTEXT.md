@@ -101,6 +101,8 @@ doing anything, and refuses to disable/delete the caller's own account.
   link, a long value) is a `<dialog>` via `openDialog()` from `dialog.js`.
 - Layout fills the screen: `.app` is capped at 1800px, and the admin/coordinator side
   rail only appears from 1200px up (below that, the same tabs sit on top).
+- Signed-in pages set `body.is-dash` (router.js): the landing hero art, blurred and
+  scrimmed the same way, with glass panels. Print drops it — reports stay on white.
 - Vanilla JS only — no React/Vue/Svelte, no bundler, no npm Firebase imports.
 - Deprecated `Result: []` on user docs — ignore.
 
