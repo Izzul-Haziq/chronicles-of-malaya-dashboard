@@ -76,3 +76,7 @@ node_modules/
 # Emulator debug output
 firestore-debug.log
 firebase-debug.log
+
+# Local scratch previews (e.g. public/_mock-dashboard.html). Never deployed
+# either: firebase.json ignores _*.html under public/.
+public/_*.html
