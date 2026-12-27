@@ -6,6 +6,8 @@ Web dashboard for **Chronicles of Malaya**, an educational history quiz game bui
 
 **Companion game repository:** https://github.com/Izzul-Haziq/chronicles-of-malaya
 
+![Chronicles of Malaya key art](public/assets/hero.png)
+
 ## Features
 
 ### Students
