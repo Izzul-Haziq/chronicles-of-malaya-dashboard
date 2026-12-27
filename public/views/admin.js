@@ -1641,14 +1641,9 @@ export function mount(root, ctx) {
     const renderLogins = () => {
         const header = `
             <h1>Logins</h1>
-            <p class="muted small">
-                Every Firebase Authentication account, including accounts that have no profile document.
-                These actions run on the server with the Admin SDK — the browser SDK cannot change
-                another person's login.
-            </p>
             <ul class="login-legend">
                 <li><strong>Reset link</strong> creates a one-time URL. You send it to the person; they open it and choose a new password themselves. Nothing is emailed, and you never see the password.</li>
-                <li><strong>Disable</strong> blocks sign-in without deleting anything — <strong>Enable</strong> undoes it.</li>
+                <li><strong>Disable</strong> blocks sign-in without deleting anything, <strong>Enable</strong> undoes it.</li>
                 <li><strong>Email</strong> changes the address on the login. <strong>Sign out</strong> ends their sessions everywhere.</li>
                 <li><strong>Delete</strong> removes the login and its profile document permanently.</li>
             </ul>
